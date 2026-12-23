@@ -385,6 +385,51 @@ of the `fovea` arm 0.12 → 0.14 (uniform 0.18). The port matters for fidelity a
 for the dynamic studies (H1's off-object fixations went from a third to zero);
 on V\*Bench's small coloured targets colour contrast still carries the effect.
 
+### Eccentricity above 640 px (2026-12-23): a jump removed, at a small price
+
+Eccentricity used to switch from full to *quarter* resolution when an image exceeded
+640 px, so the same picture at 640 and at 644 px gave different maps. On the modern
+track it now works on a copy of at most 640 px (`max_working_size`); the thesis
+profiles pin the switch (`0`), and their output is identical before and after. Median
+correlation of the maps of one picture at two sizes, 60 photos (COCO-Search18, MIT1003,
+V\*Bench, 20 each):
+
+| Sizes | with the switch | with the cap |
+|---|---|---|
+| 640 → 644 px | 0.30 | 0.66 |
+| 640 → 1000 px | 0.34 | 0.72 |
+| 600 → 604 px, where nothing switches | 0.66 | 0.66 |
+
+The jump is gone; what remains is the region growing, which regroups textured areas
+after *any* resampling. That instability is a property of the feature, not of the size
+rule.
+
+`configs/modern.yaml` re-measured with everything else equal: V\*Bench coverage as above
+(191 items, processed at ≤ 1024 px), COCO-Search18 as above (150 trials, 1680 px; mean
+fixations to target, lower is better; corrected category priors). Paired bootstrap; \*
+excludes zero, not corrected for the number of comparisons:
+
+| | switch (before) | cap 640 (now) | cap 256 | 640 − switch | 256 − 640 |
+|---|---|---|---|---|---|
+| V\*Bench top-3 | 0.16 | 0.12 | 0.15 | **−0.05 [−0.09, −0.01]** \* | +0.04 [−0.01, +0.08] |
+| V\*Bench top-5 | 0.22 | 0.19 | 0.23 | −0.03 [−0.07, +0.02] | +0.03 [−0.02, +0.08] |
+| V\*Bench top-10 | 0.42 | 0.39 | 0.40 | −0.04 [−0.09, +0.02] | +0.01 [−0.04, +0.07] |
+| COCO, bottom-up | 7.67 | 7.57 | 7.39 | −0.11 [−0.41, +0.21] | −0.18 [−0.57, +0.23] |
+| COCO, category prior | 5.47 | 5.68 | 5.35 | +0.21 [−0.25, +0.67] | −0.33 [−0.82, +0.18] |
+
+- The profile stays well above chance on V\*Bench (top-10 +0.17 [+0.11, +0.24]), but
+  top-3 coverage, the crop budget the front end uses, went down.
+- The switch happened to process these images at a coarse 256 and 420 px. A cap of 256 px,
+  symmetry's working size, is as continuous as 640 and recovers most of it, but it changes
+  results on images *below* 640 px as well (the H7 video studies, for one), so it is a
+  separate decision that needs a prediction and fresh data; this comparison is exploratory.
+- H2 runs `configs/attend.yaml` at native resolution and moves too. On vtest (768 px, 300
+  frames) recovery at the `frame` cadence goes from 0.61 at 7.5% of the detector pixels to
+  0.58 at 8.5%, at `dwell` from 0.43 to 0.41 at 3%: one video, so no interval.
+- Cost: eccentricity takes 11-12 ms above 640 px instead of 1 (1024 px) or 4 (1680 px).
+- Not re-run: the VLM accuracies of H6 and H2's DAVIS arm, which use images above 640 px.
+  The H7 studies process at ≤ 480 px and are unaffected.
+
 ### The dissertation system's field parameters (2026-09-21): fewer, better fixations
 
 The replication dossier found that the field had been running on the default

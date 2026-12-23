@@ -8,8 +8,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
+#include <yaml-cpp/yaml.h>
 
 namespace fs = std::filesystem;
 using attention::config::ConfigLoader;
@@ -147,6 +150,49 @@ TEST_CASE("thesis-track configs enable only components of the dissertation", "[c
     }
   }
   CHECK(profiles >= 3); // thesis, stereo, attend
+}
+
+TEST_CASE("thesis-track configs keep the behaviour they were measured with", "[config][thesis-track]")
+{
+  // The defaults of two dissertation components were fixed after the
+  // replication was frozen; a profile that forgets to pin the old behaviour
+  // would change silently - eccentricity only on images above 640 px, which no
+  // golden covers. The arms that must differ from thesis.yaml in one thing
+  // are held to the same.
+  std::vector<fs::path> profiles;
+  for (const char* dir : {"configs/thesis", "configs/ablation"})
+  {
+    for (const auto& entry : fs::directory_iterator(source_dir() / dir))
+    {
+      if (entry.path().extension() == ".yaml" &&
+          (std::string(dir) == "configs/thesis" || entry.path().filename().string().rfind("thesis_", 0) == 0))
+      {
+        profiles.push_back(entry.path());
+      }
+    }
+  }
+  profiles.push_back(source_dir() / "configs" / "h4_face.yaml");
+
+  const std::map<std::string, std::string> pins = {{"eccentricity", "max_working_size"}, {"onset", "min_full_scale"}};
+  int checked = 0;
+  for (const auto& path : profiles)
+  {
+    const auto config = ConfigLoader::load(path.string());
+    for (const auto& spec : config.pipeline.features)
+    {
+      const auto pin = pins.find(spec.type);
+      if (!spec.enabled || pin == pins.end())
+      {
+        continue;
+      }
+      INFO(path.string() << ": " << spec.type << "." << pin->second);
+      const YAML::Node params = YAML::Load(spec.params_yaml);
+      REQUIRE(params[pin->second]);
+      CHECK(params[pin->second].as<float>() == 0.0f);
+      ++checked;
+    }
+  }
+  CHECK(checked >= 17); // 7 + 4 in configs/thesis, 5 ablation arms, h4_face
 }
 
 TEST_CASE("every shipped config loads and constructs a pipeline", "[config]")

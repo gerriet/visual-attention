@@ -72,8 +72,15 @@ class EccentricityFeature : public FeatureExtractor
     float saliency_offset = 0.0f;    // eccentricities below it give no saliency (source: 0.2)
     float min_oriented = 0.05f;      // below this eccentricity a segment has no orientation
     Exclusivity exclusivity;         // off by default; configs/thesis/thesis.yaml: 1.1
-    int compute_at_scale = 0;        // pyramid level (0 = full resolution, -1 = auto:
-                                     // quarter resolution for images larger than 640px)
+    int compute_at_scale = 0;        // pyramid level (0 = full resolution, -1 = auto, see below)
+    /// With compute_at_scale -1: work on a copy whose longer side is at most
+    /// this; smaller images are used as they are. The segmentation is defined
+    /// in pixels (3x3 Sobel, one-pixel dilation passes), so its result depends
+    /// on the resolution, and a cap keeps that dependence continuous. 0 = the
+    /// earlier rule, a switch from full to *quarter* resolution above 640 px:
+    /// the same picture at 640 and at 642 px then gives different maps. The
+    /// replication profiles were measured with the switch and pin 0.
+    int max_working_size = 640;
   };
 
   /// One grey-value segment with the statistics merging and moments need.

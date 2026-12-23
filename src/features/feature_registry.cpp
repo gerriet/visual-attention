@@ -185,11 +185,10 @@ void register_builtin_features()
                      params,
                      {"edge_threshold", "min_area", "max_area", "variance_threshold", "merge_mean_difference",
                       "merge_iterations", "connectivity", "equalize", "saliency_offset", "min_oriented",
-                      "compute_at_scale", "exclusivity", "exclusivity_mode"},
+                      "compute_at_scale", "max_working_size", "exclusivity", "exclusivity_mode"},
                      "features.eccentricity.params");
                  EccentricityFeature::Config config;
-                 // Auto scale selection by image size, as the pipeline
-                 // previously hardcoded (full res <= 640px, else quarter res)
+                 // Full resolution up to max_working_size, scaled down to it above
                  config.compute_at_scale = -1;
                  read_param(params, "edge_threshold", config.edge_threshold);
                  read_param(params, "min_area", config.min_area);
@@ -202,6 +201,7 @@ void register_builtin_features()
                  read_param(params, "saliency_offset", config.saliency_offset);
                  read_param(params, "min_oriented", config.min_oriented);
                  read_param(params, "compute_at_scale", config.compute_at_scale);
+                 read_param(params, "max_working_size", config.max_working_size);
                  read_exclusivity(params, config.exclusivity);
                  return std::make_unique<EccentricityFeature>(config);
                });

@@ -165,6 +165,68 @@ TEST_CASE("eccentricity through a Frame: float pyramid in, absolute map out", "[
   CHECK(max_value < 0.05);
 }
 
+namespace
+{
+
+// The same picture at any size: thin and round areas on a plain ground. No
+// texture on purpose - there the segmentation itself changes with every
+// resampling, at 600 -> 604 px as much as at 640 -> 644.
+cv::Mat scene_at(int width)
+{
+  cv::Mat scene(1200, 1600, CV_8UC1, cv::Scalar(128));
+  for (int i = 0; i < 12; ++i)
+  {
+    const cv::Point center(200 + 400 * (i % 4), 200 + 400 * (i / 4));
+    cv::ellipse(scene, center, cv::Size(150, 12 + 10 * i), 15 * i, 0, 360, cv::Scalar(i % 2 ? 230 : 30), cv::FILLED);
+  }
+  cv::Mat sized;
+  cv::resize(scene, sized, cv::Size(width, width * 3 / 4), 0, 0, cv::INTER_AREA);
+  return sized;
+}
+
+cv::Mat eccentricity_at(const YAML::Node& params, int width, std::string* working_size = nullptr)
+{
+  features::register_builtin_features();
+  core::Frame frame(scene_at(width));
+  frame.compute_pyramids(4);
+  features::DebugContext debug;
+  debug.enabled = true;
+  cv::Mat map = features::FeatureRegistry::instance().create("eccentricity", params)->extract(frame, debug).data;
+  if (working_size)
+  {
+    *working_size = debug.annotations.at("working_size");
+  }
+  cv::Mat common;
+  cv::resize(map, common, cv::Size(320, 240), 0, 0, cv::INTER_AREA);
+  return common;
+}
+
+double correlation(const cv::Mat& a, const cv::Mat& b)
+{
+  cv::Mat r;
+  cv::matchTemplate(a, b, r, cv::TM_CCOEFF_NORMED);
+  return r.at<float>(0, 0);
+}
+
+} // namespace
+
+TEST_CASE("eccentricity does not jump when an image grows past 640 px", "[eccentricity]")
+{
+  const cv::Mat at_640 = eccentricity_at(YAML::Node(), 640);
+  std::string working_size;
+  for (int width : {644, 800, 1024, 1600})
+  {
+    INFO("width " << width);
+    CHECK(correlation(at_640, eccentricity_at(YAML::Node(), width, &working_size)) > 0.98);
+    CHECK(working_size == "640x480");
+  }
+  // What it replaces, and the frozen profiles keep: a different map 4 px on
+  const YAML::Node frozen = YAML::Load("{max_working_size: 0}");
+  CHECK(correlation(at_640, eccentricity_at(frozen, 640)) == Approx(1.0));
+  CHECK(correlation(at_640, eccentricity_at(frozen, 644, &working_size)) < 0.95);
+  CHECK(working_size == "161x121");
+}
+
 TEST_CASE("exclusivity makes the odd orientation pop out (Abb. 5.34)", "[eccentricity][exclusivity]")
 {
   const cv::Mat image = bars_scene(5);
