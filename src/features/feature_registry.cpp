@@ -62,6 +62,7 @@ std::vector<std::string> FeatureRegistry::available() const
 }
 
 using config::read_param;
+using config::reject_unknown_keys;
 
 namespace
 {
@@ -97,6 +98,8 @@ void register_builtin_features()
   registry.add("color",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"pyramid_levels", "normalize_channels", "channel"},
+                                     "features.color.params");
                  ColorFeature::Config config;
                  read_param(params, "pyramid_levels", config.pyramid_levels);
                  read_param(params, "normalize_channels", config.normalize_channels);
@@ -110,6 +113,11 @@ void register_builtin_features()
   registry.add("color-munsell",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(
+                     params,
+                     {"max_working_size", "threshold", "threshold_sigma", "attribute_threshold", "min_segment",
+                      "max_segment", "max_contrast", "sigmoid_beta", "exclusivity", "exclusivity_mode"},
+                     "features.color-munsell.params");
                  MunsellColorFeature::Config config;
                  read_param(params, "max_working_size", config.max_working_size);
                  read_param(params, "threshold", config.threshold);
@@ -126,6 +134,7 @@ void register_builtin_features()
   registry.add("intensity",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"pyramid_levels"}, "features.intensity.params");
                  IntensityFeature::Config config;
                  read_param(params, "pyramid_levels", config.pyramid_levels);
                  return std::make_unique<IntensityFeature>(config);
@@ -134,6 +143,9 @@ void register_builtin_features()
   registry.add("orientation",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(
+                     params, {"num_orientations", "wavelength", "bandwidth", "compute_at_scale", "only_orientation"},
+                     "features.orientation.params");
                  OrientationFeature::Config config;
                  read_param(params, "num_orientations", config.num_orientations);
                  read_param(params, "wavelength", config.wavelength);
@@ -150,6 +162,10 @@ void register_builtin_features()
   registry.add("face",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params,
+                                     {"backend", "model_path", "scale_factor", "min_neighbors", "min_size",
+                                      "sigma_frac", "score_threshold", "nms_threshold"},
+                                     "features.face.params");
                  FaceFeature::Config config;
                  read_param(params, "backend", config.backend);
                  read_param(params, "model_path", config.model_path);
@@ -165,6 +181,12 @@ void register_builtin_features()
   registry.add("eccentricity",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(
+                     params,
+                     {"edge_threshold", "min_area", "max_area", "variance_threshold", "merge_mean_difference",
+                      "merge_iterations", "connectivity", "equalize", "saliency_offset", "min_oriented",
+                      "compute_at_scale", "exclusivity", "exclusivity_mode"},
+                     "features.eccentricity.params");
                  EccentricityFeature::Config config;
                  // Auto scale selection by image size, as the pipeline
                  // previously hardcoded (full res <= 640px, else quarter res)
@@ -184,44 +206,56 @@ void register_builtin_features()
                  return std::make_unique<EccentricityFeature>(config);
                });
 
-  registry.add("symmetry",
-               [](const YAML::Node& params)
-               {
-                 // Defaults are the thesis's (Tab. 5.1): a 256-px working
-                 // image, three scales, radii 6-15 in bands of 3
-                 SymmetryFeature::Config config;
-                 read_param(params, "num_orientations", config.num_orientations);
-                 read_param(params, "wavelength", config.wavelength);
-                 read_param(params, "bandwidth", config.bandwidth);
-                 read_param(params, "use_multi_scale", config.use_multi_scale);
-                 read_param(params, "max_working_size", config.max_working_size);
-                 read_param(params, "gabor_gain", config.gabor_gain);
-                 read_param(params, "clip_offset", config.clip_offset);
-                 read_param(params, "band_bonus", config.band_bonus);
-                 read_param(params, "border_clear", config.border_clear);
+  registry.add(
+      "symmetry",
+      [](const YAML::Node& params)
+      {
+        reject_unknown_keys(params,
+                            {"num_orientations", "wavelength", "bandwidth", "use_multi_scale", "max_working_size",
+                             "gabor_gain", "clip_offset", "band_bonus", "border_clear", "scales"},
+                            "features.symmetry.params");
+        // Defaults are the thesis's (Tab. 5.1): a 256-px working
+        // image, three scales, radii 6-15 in bands of 3
+        SymmetryFeature::Config config;
+        read_param(params, "num_orientations", config.num_orientations);
+        read_param(params, "wavelength", config.wavelength);
+        read_param(params, "bandwidth", config.bandwidth);
+        read_param(params, "use_multi_scale", config.use_multi_scale);
+        read_param(params, "max_working_size", config.max_working_size);
+        read_param(params, "gabor_gain", config.gabor_gain);
+        read_param(params, "clip_offset", config.clip_offset);
+        read_param(params, "band_bonus", config.band_bonus);
+        read_param(params, "border_clear", config.border_clear);
 
-                 if (params && params["scales"])
-                 {
-                   config.scales.clear();
-                   for (const auto& scale : params["scales"])
-                   {
-                     SymmetryFeature::ScaleConfig sc;
-                     sc.pyramid_level = scale["level"].as<int>();
-                     read_param(scale, "min_radius", sc.min_radius);
-                     read_param(scale, "max_radius", sc.max_radius);
-                     read_param(scale, "radius_step", sc.radius_step);
-                     read_param(scale, "width", sc.width);
-                     read_param(scale, "clip_offset", sc.clip_offset);
-                     config.scales.push_back(sc);
-                   }
-                 }
+        if (params && params["scales"])
+        {
+          config.scales.clear();
+          for (const auto& scale : params["scales"])
+          {
+            reject_unknown_keys(scale, {"level", "min_radius", "max_radius", "radius_step", "width", "clip_offset"},
+                                "features.symmetry.params.scales");
+            SymmetryFeature::ScaleConfig sc;
+            sc.pyramid_level = scale["level"].as<int>();
+            read_param(scale, "min_radius", sc.min_radius);
+            read_param(scale, "max_radius", sc.max_radius);
+            read_param(scale, "radius_step", sc.radius_step);
+            read_param(scale, "width", sc.width);
+            read_param(scale, "clip_offset", sc.clip_offset);
+            config.scales.push_back(sc);
+          }
+        }
 
-                 return std::make_unique<SymmetryFeature>(config);
-               });
+        return std::make_unique<SymmetryFeature>(config);
+      });
 
   registry.add("stereo",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params,
+                                     {"num_orientations", "min_disparity", "max_disparity", "window_size",
+                                      "variance_threshold", "gabor_wavelength", "gabor_bandwidth", "confidence_blur",
+                                      "max_working_size", "exclusivity", "exclusivity_mode"},
+                                     "features.stereo.params");
                  StereoFeature::Config config;
                  read_param(params, "num_orientations", config.num_orientations);
                  read_param(params, "min_disparity", config.min_disparity);
@@ -239,6 +273,8 @@ void register_builtin_features()
   registry.add("onset",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"use_edges", "threshold", "blur_size", "min_full_scale"},
+                                     "features.onset.params");
                  OnsetFeature::Config config;
                  read_param(params, "use_edges", config.use_edges);
                  read_param(params, "threshold", config.threshold);
@@ -254,6 +290,8 @@ void register_builtin_features()
   registry.add("spectral-residual",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"input_size", "avg_filter_size", "gaussian_sigma"},
+                                     "features.spectral-residual.params");
                  SpectralResidualFeature::Config config;
                  read_param(params, "input_size", config.input_size);
                  read_param(params, "avg_filter_size", config.avg_filter_size);
@@ -264,6 +302,7 @@ void register_builtin_features()
   registry.add("frequency-tuned",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"blur_size"}, "features.frequency-tuned.params");
                  FrequencyTunedFeature::Config config;
                  read_param(params, "blur_size", config.blur_size);
                  return std::make_unique<FrequencyTunedFeature>(config);
@@ -272,6 +311,8 @@ void register_builtin_features()
   registry.add("boolean-map",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"working_size", "threshold_step", "blur_sigma"},
+                                     "features.boolean-map.params");
                  BooleanMapFeature::Config config;
                  read_param(params, "working_size", config.working_size);
                  read_param(params, "threshold_step", config.threshold_step);
@@ -282,6 +323,7 @@ void register_builtin_features()
   registry.add("image-signature",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"input_size", "gaussian_sigma"}, "features.image-signature.params");
                  ImageSignatureFeature::Config config;
                  read_param(params, "input_size", config.input_size);
                  read_param(params, "gaussian_sigma", config.gaussian_sigma);
@@ -291,6 +333,8 @@ void register_builtin_features()
   registry.add("phase-spectrum",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"input_size", "gaussian_sigma", "use_motion"},
+                                     "features.phase-spectrum.params");
                  PhaseSpectrumFeature::Config config;
                  read_param(params, "input_size", config.input_size);
                  read_param(params, "gaussian_sigma", config.gaussian_sigma);
@@ -301,6 +345,8 @@ void register_builtin_features()
   registry.add("minimum-barrier",
                [](const YAML::Node& params)
                {
+                 reject_unknown_keys(params, {"working_size", "num_passes", "blur_sigma"},
+                                     "features.minimum-barrier.params");
                  MinimumBarrierFeature::Config config;
                  read_param(params, "working_size", config.working_size);
                  read_param(params, "num_passes", config.num_passes);

@@ -194,7 +194,7 @@ features:
     params:
       num_orientations: 8
       scales:
-        - { level: 1, min_radius: 4, max_radius: 12, threshold: 0.4 }
+        - { level: 1, min_radius: 4, max_radius: 12, clip_offset: 5 }
 )");
   auto config = ConfigLoader::load(path.string());
 
@@ -221,6 +221,44 @@ TEST_CASE("unknown feature and strategy names are rejected with clear errors", "
   attention::pipeline::PipelineConfig bad_fusion;
   bad_fusion.fusion = "psychic";
   CHECK_THROWS(attention::pipeline::AttentionPipeline(bad_fusion));
+}
+
+TEST_CASE("misspelled settings are rejected, not ignored", "[config]")
+{
+  // A typo used to keep the default without a word, at every level but
+  // attention_system:. Structural keys fail on load; a strategy's own params
+  // fail when the pipeline is built, because only its factory knows them.
+  const std::vector<std::pair<std::string, std::string>> typos = {
+      {"peeks:\n  max_count: 3\n", "peeks"},
+      {"input:\n  imagee: a.png\n", "imagee"},
+      {"pipeline:\n  fussion: max\n", "fussion"},
+      {"peaks:\n  max_cuont: 3\n", "max_cuont"},
+      {"output:\n  dispaly: false\n", "dispaly"},
+      {"priority:\n  target_colour: red\n", "target_colour"},
+      {"features:\n  intensity:\n    wieght: 0.1\n", "wieght"},
+      {"features:\n  onset:\n    params:\n      treshold: 9\n", "treshold"},
+      {"features:\n  symmetry:\n    params:\n      scales:\n        - {level: 2, min_raduis: 6}\n", "min_raduis"},
+      {"pipeline:\n  selection: neural-field\n  selection_params:\n    alhpa: 0.05\n", "alhpa"},
+      {"pipeline:\n  selection: random\n  selection_params:\n    sede: 1\n", "sede"},
+  };
+  for (const auto& typo : typos)
+  {
+    INFO(typo.first);
+    auto path = write_temp_config(typo.first);
+    CHECK_THROWS_WITH(
+        [&]
+        {
+          const auto config = ConfigLoader::load(path.string());
+          attention::pipeline::AttentionPipeline pipeline(config.pipeline);
+        }(),
+        Catch::Matchers::ContainsSubstring("unknown key '" + typo.second + "'"));
+    std::remove(path.string().c_str());
+  }
+
+  // An empty section is not a typo
+  auto path = write_temp_config("peaks:\nfeatures:\n  intensity:\n");
+  CHECK_NOTHROW(ConfigLoader::load(path.string()));
+  std::remove(path.string().c_str());
 }
 
 TEST_CASE("a feature type can be instantiated several times under its own names", "[config]")

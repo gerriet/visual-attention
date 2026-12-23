@@ -1,0 +1,7 @@
+# CLI test fixture: a typo in attention_system:, which a mode can only reject if
+# it reads that section at all (--live used to drop it).
+features:
+  symmetry:
+    enabled: false
+attention_system:
+  segmnt_fraction: 0.2

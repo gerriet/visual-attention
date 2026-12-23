@@ -65,7 +65,8 @@ did not depend on the defective feature.
   bank, hot-path `std::cerr`, blind borders.
 - Fusion still min-max-stretches maps that are not absolute (the Itti-style
   ones); no N(·).
-- `--batch` ignores `--config` and always runs the default feature set.
+- ~~`--batch` ignores `--config` and always runs the default feature set.~~ — fixed
+  2026-12-23.
 - Everything in Part 3 (tiling, better crop sources).
 
 ## Summary

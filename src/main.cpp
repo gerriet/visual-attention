@@ -25,22 +25,26 @@
 
 namespace fs = std::filesystem;
 
-// Enable a feature in the config so the CLI modes can switch on stereo/onset
-// without a config file. If the feature is already configured, only enable it
-// (a user-set weight from --config is preserved); otherwise append it with the
-// given default weight.
-void enable_feature(attention::pipeline::PipelineConfig& config, const std::string& type, float weight)
+// Add a feature the CLI mode wants (stereo, onset) unless the config already
+// mentions it: a weight, or `enabled: false`, from --config stands.
+void add_feature_if_absent(attention::pipeline::PipelineConfig& config, const std::string& type, float weight)
 {
   for (auto& spec : config.features)
   {
     if (spec.type == type)
     {
-      spec.enabled = true; // keep the user's weight
       return;
     }
   }
   attention::pipeline::FeatureSpec spec(type, weight);
   config.features.push_back(spec);
+}
+
+// A mode's option loop ends here for anything it does not take: a typo, or an
+// option without its value, must not run as if it had not been written.
+[[noreturn]] void reject_argument(const std::string& mode, const std::string& arg)
+{
+  throw std::runtime_error("unknown option or missing value: '" + arg + "' (" + mode + "; see --help)");
 }
 
 // Save the per-frame outputs of a stream (saliency, scan path) into a
@@ -70,7 +74,7 @@ void save_frame_outputs(attention::pipeline::AttentionPipeline& p, const fs::pat
 void process_sequence(const std::string& path, attention::pipeline::PipelineConfig& config,
                       const std::string& output_base)
 {
-  enable_feature(config, "onset", 1.0f);
+  add_feature_if_absent(config, "onset", 1.0f);
   attention::pipeline::AttentionPipeline pipeline(config);
 
   std::unique_ptr<attention::pipeline::FrameSource> source;
@@ -185,7 +189,7 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
 {
   if (!opt.user_config)
   {
-    enable_feature(pipeline_config, "onset", 1.0f); // motion helps track objects
+    add_feature_if_absent(pipeline_config, "onset", 1.0f); // motion helps track objects
   }
 
   attention::system::AttentionSystem::Config cfg;
@@ -583,7 +587,7 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "Usage:" << std::endl;
   out << "  " << program_name << " <image_path> [options]" << std::endl;
   out << "  " << program_name << " --config <config.yaml> [image] [options]" << std::endl;
-  out << "  " << program_name << " --batch <directory> [options]" << std::endl;
+  out << "  " << program_name << " --batch <directory> [--output dir] [--config yaml]" << std::endl;
   out << "  " << program_name << " --stereo <left> <right> [options]" << std::endl;
   out << "  " << program_name << " --sequence <dir|video> [--output dir] [--config yaml]" << std::endl;
   out << "  " << program_name
@@ -679,14 +683,23 @@ int main(int argc, char** argv)
 
       std::string directory = argv[2];
       std::string output_dir = "";
-
-      // Check for optional --output flag
-      if (argc >= 5 && std::string(argv[3]) == "--output")
-      {
-        output_dir = argv[4];
-      }
-
       config = attention::config::ConfigLoader::create_default();
+      for (int i = 3; i < argc; ++i)
+      {
+        std::string arg = argv[i];
+        if (arg == "--output" && i + 1 < argc)
+        {
+          output_dir = argv[++i];
+        }
+        else if (arg == "--config" && i + 1 < argc)
+        {
+          config = attention::config::ConfigLoader::load(argv[++i]);
+        }
+        else if (arg != "--no-display") // accepted: this mode never displays
+        {
+          reject_argument("--batch", arg);
+        }
+      }
       process_batch(directory, config.pipeline, output_dir);
       return 0;
     }
@@ -713,6 +726,10 @@ int main(int argc, char** argv)
         else if (arg == "--config" && i + 1 < argc)
         {
           config = attention::config::ConfigLoader::load(argv[++i]);
+        }
+        else if (arg != "--no-display") // accepted: this mode never displays
+        {
+          reject_argument("--sequence", arg);
         }
       }
       process_sequence(seq_path, config.pipeline, output_dir);
@@ -762,7 +779,12 @@ int main(int argc, char** argv)
         {
           display = false;
         }
+        else
+        {
+          reject_argument("--live", arg);
+        }
       }
+      attention::system::AttentionSystem::apply_config_yaml(config.attention_system_yaml, live_cfg.system);
       live_cfg.system.pipeline = config.pipeline;
       process_live(source, live_cfg, display, max_frames, output_dir);
       return 0;
@@ -844,6 +866,10 @@ int main(int argc, char** argv)
         {
           opt.emit_trace = argv[++i];
         }
+        else if (arg != "--no-display") // accepted: this mode never displays
+        {
+          reject_argument("--attend", arg);
+        }
       }
       opt.system_yaml = config.attention_system_yaml;
       process_attend(seq_path, config.pipeline, opt);
@@ -892,6 +918,10 @@ int main(int argc, char** argv)
         else if (!arg.empty() && arg[0] != '-')
         {
           examples.push_back(arg);
+        }
+        else
+        {
+          reject_argument("--learn-weights", arg);
         }
       }
       if (examples.empty())
@@ -1012,10 +1042,14 @@ int main(int argc, char** argv)
         {
           config.display = false;
         }
+        else
+        {
+          reject_argument("--stereo", arg);
+        }
       }
       if (!have_config)
       {
-        enable_feature(config.pipeline, "stereo", 1.5f);
+        add_feature_if_absent(config.pipeline, "stereo", 1.5f);
       }
 
       attention::pipeline::AttentionPipeline pipeline(config.pipeline);
@@ -1035,96 +1069,36 @@ int main(int argc, char** argv)
       }
       fs::create_directories(config.output_dir);
       cv::Mat vis = pipeline.visualize(false);
-      cv::imwrite(config.output_dir + "stereo_output.png", vis);
-      std::cout << "✓ Saved visualization: " << config.output_dir << "stereo_output.png" << std::endl;
+      const std::string output_path = (fs::path(config.output_dir) / "stereo_output.png").string();
+      cv::imwrite(output_path, vis);
+      std::cout << "✓ Saved visualization: " << output_path << std::endl;
       return 0;
-    }
-    else if (std::string(argv[1]) == "--config")
-    {
-      if (argc < 3)
-      {
-        std::cerr << "Error: --config requires a YAML file path" << std::endl;
-        print_usage(argv[0]);
-        return 1;
-      }
-
-      std::string config_path = argv[2];
-      std::cout << "Loading configuration from: " << config_path << std::endl;
-      config = attention::config::ConfigLoader::load(config_path);
-
-      for (int i = 3; i < argc; ++i)
-      {
-        std::string arg = argv[i];
-        if (arg == "--emit-json" && i + 1 < argc)
-        {
-          emit_json_path = argv[++i];
-        }
-        else if (arg == "--emit-features" && i + 1 < argc)
-        {
-          emit_features_dir = argv[++i];
-        }
-        else if (arg == "--no-display")
-        {
-          config.display = false;
-        }
-        else if (arg.rfind("--", 0) != 0)
-        {
-          // Positional image overrides input.image, so profile configs
-          // (configs/thesis/thesis.yaml, configs/modern.yaml) work on any image
-          config.input_image = arg;
-        }
-      }
-
-      if (config.input_image.empty())
-      {
-        std::cerr << "Error: No input image specified in config file" << std::endl;
-        return 1;
-      }
     }
     else
     {
-      // Command-line mode (backward compatible): argv[1] is an image path.
-      // Reject unknown flags so a typo doesn't get loaded as an image.
-      if (std::string(argv[1]).rfind("--", 0) == 0)
-      {
-        std::cerr << "Error: unknown option '" << argv[1] << "'" << std::endl << std::endl;
-        print_usage(argv[0]);
-        return 1;
-      }
-      // --config may appear anywhere in the trailing flags, so both
-      // "attention --config X image" and "attention image --config X" work.
-      // Load it FIRST (pre-pass) so the remaining flags — debug, --no-display —
-      // apply on top regardless of order; the positional image always wins over
-      // the config's input.image, and display defaults on only without a config.
+      // Single image: `attention <image> [options]`, `attention --config <yaml>
+      // [image] [options]`, options in any order. The config is loaded FIRST
+      // (pre-pass) so the other options apply on top of it wherever they stand;
+      // a positional image wins over the config's input.image, and display
+      // defaults on only without a config.
       config = attention::config::ConfigLoader::create_default();
-      bool config_loaded = false;
-      for (int i = 2; i < argc; ++i)
+      config.display = true; // interactive default for a bare single-image run
+      for (int i = 1; i + 1 < argc; ++i)
       {
         if (std::string(argv[i]) == "--config")
         {
-          if (i + 1 >= argc)
-          {
-            std::cerr << "Error: --config requires a YAML file path" << std::endl;
-            print_usage(argv[0]);
-            return 1;
-          }
+          std::cout << "Loading configuration from: " << argv[i + 1] << std::endl;
           config = attention::config::ConfigLoader::load(argv[i + 1]);
-          config_loaded = true;
           break;
         }
       }
-      config.input_image = argv[1]; // positional image overrides config input
-      if (!config_loaded)
-      {
-        config.display = true; // interactive default for a bare single-image run
-      }
 
-      // Parse the remaining optional flags on top of the (possibly loaded) config.
-      for (int i = 2; i < argc; ++i)
+      bool have_image = false;
+      for (int i = 1; i < argc; ++i)
       {
         std::string arg = argv[i];
 
-        if (arg == "--config")
+        if (arg == "--config" && i + 1 < argc)
         {
           ++i; // path already consumed by the pre-pass above
         }
@@ -1165,6 +1139,21 @@ int main(int argc, char** argv)
         {
           emit_features_dir = argv[++i];
         }
+        else if (arg.rfind("--", 0) != 0 && !have_image)
+        {
+          config.input_image = arg;
+          have_image = true;
+        }
+        else
+        {
+          reject_argument("single image", arg);
+        }
+      }
+
+      if (config.input_image.empty())
+      {
+        std::cerr << "Error: no input image given, on the command line or as input.image in a config" << std::endl;
+        return 1;
       }
     }
 
@@ -1232,12 +1221,12 @@ int main(int argc, char** argv)
     {
       // Save to file
       fs::create_directories(config.output_dir);
-      std::string output_path = config.output_dir + "pipeline_output.png";
+      std::string output_path = (fs::path(config.output_dir) / "pipeline_output.png").string();
       cv::imwrite(output_path, visualization);
       std::cout << "✓ Saved visualization: " << output_path << std::endl;
 
       // Save scan path
-      std::string scan_path_output = config.output_dir + "scan_path.png";
+      std::string scan_path_output = (fs::path(config.output_dir) / "scan_path.png").string();
       cv::imwrite(scan_path_output, scan_path);
       std::cout << "✓ Saved scan path: " << scan_path_output << std::endl;
     }

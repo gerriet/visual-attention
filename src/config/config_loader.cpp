@@ -1,4 +1,5 @@
 #include "attention/config/config_loader.h"
+#include "attention/config/yaml_reader.h"
 #include "attention/features/feature_registry.h"
 #include <sstream>
 #include <stdexcept>
@@ -15,10 +16,13 @@ ConfigLoader::Config ConfigLoader::load(const std::string& yaml_path)
   {
     YAML::Node yaml = YAML::LoadFile(yaml_path);
     Config config = create_default();
+    reject_unknown_keys(yaml, {"input", "pipeline", "features", "peaks", "priority", "output", "attention_system"},
+                        "config");
 
     // Load input configuration
     if (yaml["input"])
     {
+      reject_unknown_keys(yaml["input"], {"image"}, "input");
       if (yaml["input"]["image"])
       {
         config.input_image = yaml["input"]["image"].as<std::string>();
@@ -102,6 +106,12 @@ void ConfigLoader::load_top_down_weights(const YAML::Node& node, fusion::TopDown
 
 void ConfigLoader::load_priority(const YAML::Node& node, fusion::PriorityConfig& config)
 {
+  // The whole section, including the two keys load_top_down_weights() reads
+  reject_unknown_keys(node,
+                      {"top_down_weight", "top_down_map", "target_color", "target_color_sigma", "object_value_weight",
+                       "location_history_weight", "location_history_decay", "location_history_radius",
+                       "object_value_per_selection", "object_value_decay", "top_down_factor", "top_down_weights"},
+                      "priority");
   if (node["top_down_weight"])
   {
     config.top_down_weight = node["top_down_weight"].as<float>();
@@ -146,6 +156,7 @@ void ConfigLoader::load_priority(const YAML::Node& node, fusion::PriorityConfig&
 
 void ConfigLoader::load_pipeline(const YAML::Node& node, pipeline::PipelineConfig& config)
 {
+  reject_unknown_keys(node, {"fusion", "selection", "selection_params"}, "pipeline");
   if (node["fusion"])
   {
     config.fusion = node["fusion"].as<std::string>();
@@ -167,6 +178,10 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
   features::register_builtin_features();
   const auto& registry = features::FeatureRegistry::instance();
 
+  if (features.IsNull())
+  {
+    return; // an empty section keeps the default set
+  }
   if (!features.IsMap())
   {
     throw std::runtime_error(
@@ -182,6 +197,7 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
   {
     const std::string instance = entry.first.as<std::string>();
     const YAML::Node& node = entry.second;
+    reject_unknown_keys(node, {"type", "enabled", "weight", "params"}, "features." + instance);
     // The key names the *instance*; `type:` names the registry entry when they
     // differ. Without `type:` they are the same, which is every config written
     // before this existed.
@@ -238,6 +254,8 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
 
 void ConfigLoader::load_peaks(const YAML::Node& peaks, pipeline::PipelineConfig& config)
 {
+  reject_unknown_keys(peaks, {"min_distance", "threshold", "max_count", "enable_ior", "ior_radius", "ior_strength"},
+                      "peaks");
   if (peaks["min_distance"])
   {
     config.peak_min_distance = peaks["min_distance"].as<int>();
@@ -272,6 +290,7 @@ void ConfigLoader::load_peaks(const YAML::Node& peaks, pipeline::PipelineConfig&
 
 void ConfigLoader::load_output(const YAML::Node& output, Config& config)
 {
+  reject_unknown_keys(output, {"save_features", "save_saliency", "output_dir", "display"}, "output");
   if (output["save_features"])
   {
     config.save_features = output["save_features"].as<bool>();

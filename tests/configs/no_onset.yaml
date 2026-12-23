@@ -1,0 +1,6 @@
+# CLI test fixture: a config that switches onset off, which --sequence must honour.
+features:
+  onset:
+    enabled: false
+  symmetry:
+    enabled: false
