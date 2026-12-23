@@ -223,13 +223,11 @@ const ObjectFile* IorBehavior::select_focus(ObjectFileStore& store, int frame)
   if (mode_ == Mode::Spatial || mode_ == Mode::SpatialMoving)
   {
     cv::Point2f velocity(0.0f, 0.0f);
-    if (mode_ == Mode::SpatialMoving && best->trajectory.size() >= 2)
+    if (mode_ == Mode::SpatialMoving)
     {
-      // Mean displacement over the last few frames of the winner's trajectory
-      // — the only use of the object file; from here on the tag is on its own.
-      const std::size_t span = std::min<std::size_t>(best->trajectory.size() - 1, 3);
-      const cv::Point delta = best->trajectory.back() - best->trajectory[best->trajectory.size() - 1 - span];
-      velocity = cv::Point2f(static_cast<float>(delta.x), static_cast<float>(delta.y)) / static_cast<float>(span);
+      // Mean velocity over the last few steps of the winner's trajectory — the
+      // only use of the object file; from here on the tag is on its own.
+      velocity = cv::Point2f(best->velocity(3));
     }
     spatial_.push_back(
         {cv::Point2f(static_cast<float>(where.x), static_cast<float>(where.y)), params_.ior_strength, velocity});

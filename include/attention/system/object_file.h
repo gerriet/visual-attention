@@ -88,6 +88,7 @@ struct ObjectFile
   int selection_count = 0; // how many frames it has been the focus (dwell)
 
   std::deque<cv::Point> trajectory;          // recent centroids (most recent last)
+  std::deque<int> trajectory_frames;         // frame of each trajectory point; same length as trajectory
   cv::Vec3f appearance = cv::Vec3f(0, 0, 0); // leaky-integrated mean colour (BGR)
   // Thesis §7.2.2 / Abb. 7.1: current feature means, and their leaky-integrated
   // history (what correspondence compares against).
@@ -101,6 +102,12 @@ struct ObjectFile
   float value = 0.0f; // selection-history / reward value (M17); decays
 
   bool ever_selected() const { return last_selected_frame >= 0; }
+
+  /// Mean velocity (px per frame) over the last `steps` trajectory steps, or as
+  /// many as there are; zero without history. Divides by the frames that passed,
+  /// not by the steps: a file revived after an occlusion has a step that spans
+  /// the whole gap.
+  cv::Point2d velocity(int steps = 1) const;
 };
 
 /**
@@ -232,6 +239,8 @@ class ObjectFileStore
   // Rule::Thesis (see there); update() dispatches to it.
   void update_thesis(const std::vector<Cluster>& clusters, int frame);
   void resolve_merges(int frame);
+  // Append a trajectory point, dropping the oldest beyond trajectory_length.
+  void extend_trajectory(ObjectFile& file, const cv::Point& point, int frame) const;
   int thesis_inactive(const Cluster& cluster) const;
   // Which inactive file an unmatched cluster revives (-1 = none): the thesis's
   // nearest-within-radius rule, or the persistent-identity rule (see Config).

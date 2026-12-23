@@ -20,10 +20,8 @@ cv::Point2d expected_centroid(const ObjectFile& file, bool use_motion, int steps
   {
     return last;
   }
-  const cv::Point& p1 = file.trajectory[file.trajectory.size() - 1];
-  const cv::Point& p0 = file.trajectory[file.trajectory.size() - 2];
   const int s = std::max(1, std::min(steps, 8)); // clamp wild extrapolation
-  return cv::Point2d(p1.x + s * (p1.x - p0.x), p1.y + s * (p1.y - p0.y));
+  return cv::Point2d(file.trajectory.back()) + s * file.velocity();
 }
 
 // Fold a duplicate file's history into the one that stays: object-based IOR
@@ -35,17 +33,20 @@ void absorb(ObjectFile& kept, const ObjectFile& gone)
   kept.value = std::max(kept.value, gone.value);
   kept.created_frame = std::min(kept.created_frame, gone.created_frame);
 }
-
-// The file's speed over its last trajectory step (px/frame); 0 without history.
-double last_speed(const ObjectFile& file)
-{
-  if (file.trajectory.size() < 2)
-  {
-    return 0.0;
-  }
-  return cv::norm(file.trajectory[file.trajectory.size() - 1] - file.trajectory[file.trajectory.size() - 2]);
-}
 } // namespace
+
+cv::Point2d ObjectFile::velocity(int steps) const
+{
+  const int last = static_cast<int>(trajectory.size()) - 1;
+  const int span = std::min(last, steps);
+  if (span < 1)
+  {
+    return cv::Point2d(0.0, 0.0);
+  }
+  const cv::Point delta = trajectory[last] - trajectory[last - span];
+  const int frames = std::max(1, trajectory_frames[last] - trajectory_frames[last - span]);
+  return cv::Point2d(delta) / static_cast<double>(frames);
+}
 
 void LabelMemory::add_vote(const std::string& label, float confidence)
 {
@@ -104,7 +105,7 @@ ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame)
   file.last_seen_frame = frame;
   file.last_selected_frame = -1;
   file.active = true;
-  file.trajectory.push_back(cluster.centroid);
+  extend_trajectory(file, cluster.centroid, frame);
   file.appearance = cluster.appearance;
   file.features = cluster.features;
   file.avg_features = cluster.features;
@@ -137,10 +138,17 @@ void ObjectFileStore::update_file(ObjectFile& file, const Cluster& cluster, int 
   }
   file.last_seen_frame = frame;
   file.active = true;
-  file.trajectory.push_back(cluster.centroid);
+  extend_trajectory(file, cluster.centroid, frame);
+}
+
+void ObjectFileStore::extend_trajectory(ObjectFile& file, const cv::Point& point, int frame) const
+{
+  file.trajectory.push_back(point);
+  file.trajectory_frames.push_back(frame);
   while (static_cast<int>(file.trajectory.size()) > config_.trajectory_length)
   {
     file.trajectory.pop_front();
+    file.trajectory_frames.pop_front();
   }
 }
 
@@ -399,13 +407,9 @@ void ObjectFileStore::resolve_merges(int frame)
     continued.last_selected_frame = std::max(continued.last_selected_frame, file.last_selected_frame);
     continued.selection_count += file.selection_count;
     continued.active = true;
-    for (const auto& point : file.trajectory)
+    for (size_t i = 0; i < file.trajectory.size(); ++i)
     {
-      continued.trajectory.push_back(point);
-    }
-    while (static_cast<int>(continued.trajectory.size()) > config_.trajectory_length)
-    {
-      continued.trajectory.pop_front();
+      extend_trajectory(continued, file.trajectory[i], file.trajectory_frames[i]);
     }
     inactive_.erase(inactive_.begin() + index[winner]);
     file = continued;
@@ -681,7 +685,7 @@ int ObjectFileStore::reidentify(const Cluster& cluster, int frame) const
       continue; // looks different: a different object, however close
     }
     // Where it could be by now: the gate widens with the time it was unseen.
-    const double gate = config_.correspondence_radius + config_.gate_growth * last_speed(file) * gone;
+    const double gate = config_.correspondence_radius + config_.gate_growth * cv::norm(file.velocity()) * gone;
     const bool look_alike = compare_look && colour < config_.reid_colour_gate;
     if (d >= gate && !look_alike)
     {
