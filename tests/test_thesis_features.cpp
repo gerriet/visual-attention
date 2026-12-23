@@ -210,19 +210,21 @@ double correlation(const cv::Mat& a, const cv::Mat& b)
 
 } // namespace
 
-TEST_CASE("eccentricity does not jump when an image grows past 640 px", "[eccentricity]")
+TEST_CASE("eccentricity sees every image above its working size at the same resolution", "[eccentricity]")
 {
-  const cv::Mat at_640 = eccentricity_at(YAML::Node(), 640);
+  const cv::Mat at_working_size = eccentricity_at(YAML::Node(), 256);
   std::string working_size;
-  for (int width : {644, 800, 1024, 1600})
+  for (int width : {260, 400, 640, 644, 1024, 1600})
   {
     INFO("width " << width);
-    CHECK(correlation(at_640, eccentricity_at(YAML::Node(), width, &working_size)) > 0.98);
-    CHECK(working_size == "640x480");
+    CHECK(correlation(at_working_size, eccentricity_at(YAML::Node(), width, &working_size)) > 0.9);
+    CHECK(working_size == "256x192");
   }
-  // What it replaces, and the frozen profiles keep: a different map 4 px on
+  // What it replaces, and the frozen profiles keep: full resolution up to 640
+  // px, a quarter of it from there on, and so a different map 4 px later
   const YAML::Node frozen = YAML::Load("{max_working_size: 0}");
-  CHECK(correlation(at_640, eccentricity_at(frozen, 640)) == Approx(1.0));
+  const cv::Mat at_640 = eccentricity_at(frozen, 640, &working_size);
+  CHECK(working_size == "640x480");
   CHECK(correlation(at_640, eccentricity_at(frozen, 644, &working_size)) < 0.95);
   CHECK(working_size == "161x121");
 }

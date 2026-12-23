@@ -74,13 +74,14 @@ class EccentricityFeature : public FeatureExtractor
     Exclusivity exclusivity;         // off by default; configs/thesis/thesis.yaml: 1.1
     int compute_at_scale = 0;        // pyramid level (0 = full resolution, -1 = auto, see below)
     /// With compute_at_scale -1: work on a copy whose longer side is at most
-    /// this; smaller images are used as they are. The segmentation is defined
-    /// in pixels (3x3 Sobel, one-pixel dilation passes), so its result depends
-    /// on the resolution, and a cap keeps that dependence continuous. 0 = the
-    /// earlier rule, a switch from full to *quarter* resolution above 640 px:
-    /// the same picture at 640 and at 642 px then gives different maps. The
-    /// replication profiles were measured with the switch and pin 0.
-    int max_working_size = 640;
+    /// this (as symmetry does); smaller images are used as they are. The
+    /// segmentation is defined in pixels (3x3 Sobel, one-pixel dilation
+    /// passes), so its result depends on the resolution; the cap gives every
+    /// larger image the same one. 0 = the earlier rule, a switch from full to
+    /// *quarter* resolution above 640 px: the same picture at 640 and at 644 px
+    /// then gives different maps. The replication profiles were measured with
+    /// the switch and pin 0.
+    int max_working_size = 256;
   };
 
   /// One grey-value segment with the statistics merging and moments need.

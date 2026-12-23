@@ -18,9 +18,10 @@
 #    measurement on both benchmarks says otherwise
 #  - the Itti-Koch intensity / orientation channels add nothing measurable.
 #
-# It has left it in one point since: above 640 px, eccentricity works on a copy
-# scaled to 640 px; thesis.yaml keeps the switch to quarter resolution it was
-# measured with (max_working_size, docs/FEATURE_ASSESSMENT.md).
+# It has left it in one point since: eccentricity works on a copy of at most
+# 256 px; thesis.yaml keeps the full resolution up to 640 px, and a quarter of
+# it above, that it was measured with (max_working_size,
+# docs/FEATURE_ASSESSMENT.md).
 
 # Field parameters: the ones this profile was measured with (the port's
 # defaults). configs/thesis/thesis.yaml has since moved to the dissertation

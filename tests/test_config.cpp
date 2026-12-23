@@ -156,7 +156,7 @@ TEST_CASE("thesis-track configs keep the behaviour they were measured with", "[c
 {
   // The defaults of two dissertation components were fixed after the
   // replication was frozen; a profile that forgets to pin the old behaviour
-  // would change silently - eccentricity only on images above 640 px, which no
+  // would change silently - eccentricity only on images above 256 px, which no
   // golden covers. The arms that must differ from thesis.yaml in one thing
   // are held to the same.
   std::vector<fs::path> profiles;

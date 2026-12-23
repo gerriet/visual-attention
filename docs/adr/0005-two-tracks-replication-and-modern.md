@@ -185,7 +185,8 @@ turned faint sensor noise into full salience, and eccentricity switched from ful
 quarter resolution at 640 px. Both are fixed in the component's *default*; every
 profile in `configs/thesis/` pins the behaviour it was measured with
 (`onset.min_full_scale: 0`, `eccentricity.max_working_size: 0`), and so do the arms
-that must differ from `thesis.yaml` in one thing. This narrows "frozen in their default
+that must differ from `thesis.yaml` in one thing and the configs `eval/replication.py`
+writes for the dossier. This narrows "frozen in their default
 behaviour" above to "frozen as the thesis profiles configure them": a forgotten pin is
 caught by a test (`[thesis-track]` in `tests/test_config.cpp`), a forgotten opt-in in a
 modern profile would have gone unnoticed. Output of all thesis profiles was compared

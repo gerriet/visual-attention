@@ -56,7 +56,7 @@ features:
   eccentricity:
     weight: 1.0
     params:
-      max_working_size: 0    # frozen: quarter resolution above 640 px, as measured
+      max_working_size: 0    # frozen: full resolution up to 640 px, quarter above, as measured
       exclusivity: 1.1
   symmetry:
     weight: 1.0
