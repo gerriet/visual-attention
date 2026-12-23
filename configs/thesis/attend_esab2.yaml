@@ -46,6 +46,8 @@ features:
     weight: 1.2
   onset:
     weight: 1.0
+    params:
+      min_full_scale: 0    # frozen: normalize every frame to its own maximum, as measured
   color:
     enabled: false
   intensity:

@@ -1,4 +1,5 @@
 #include "attention/features/onset_feature.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace attention
@@ -73,12 +74,13 @@ core::FeatureMap OnsetFeature::extract(const core::Frame& frame, DebugContext& /
     cv::GaussianBlur(change, change, cv::Size(config_.blur_size, config_.blur_size), 0);
   }
 
-  // Normalize to [0, 1]; an all-zero change map (no onset) stays zero.
+  // Normalize to [0, 1] by the strongest change, but by no less than
+  // min_full_scale; an all-zero change map (no onset) stays zero.
   double max_val = 0.0;
   cv::minMaxLoc(change, nullptr, &max_val);
   if (max_val > 1e-6)
   {
-    change /= max_val;
+    change /= std::max(max_val, config_.min_full_scale);
   }
 
   return core::FeatureMap(name(), change);

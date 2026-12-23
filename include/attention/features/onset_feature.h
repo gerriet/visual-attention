@@ -35,6 +35,14 @@ class OnsetFeature : public FeatureExtractor
     bool use_edges = true;  // onset of edge energy (true) vs. raw intensity (false)
     double threshold = 4.0; // ignore changes below this (noise floor, 0-255 scale)
     int blur_size = 5;      // spatial Gaussian on the change map (odd; 0 = none)
+    // The change that counts as a full-strength onset (after smoothing, same
+    // units as threshold). A frame whose strongest change is weaker keeps its
+    // weakness; without this, sensor noise on a static scene is divided by its
+    // own maximum and becomes full salience. 40 = an object about 15 grey levels
+    // from its background; +-1 of noise reaches 8, moving objects in real video
+    // over 200. 0 = always normalize to the frame's own maximum (the behaviour
+    // before 2026-12, pinned by configs/thesis/).
+    double min_full_scale = 40.0;
   };
 
   OnsetFeature() : OnsetFeature(Config{}) {}

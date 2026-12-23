@@ -243,6 +243,7 @@ void register_builtin_features()
                  read_param(params, "use_edges", config.use_edges);
                  read_param(params, "threshold", config.threshold);
                  read_param(params, "blur_size", config.blur_size);
+                 read_param(params, "min_full_scale", config.min_full_scale);
                  return std::make_unique<OnsetFeature>(config);
                });
 
