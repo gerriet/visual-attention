@@ -227,6 +227,17 @@ if(Python3_Interpreter_FOUND)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(dynamic_ior_smoke PROPERTIES
             PASS_REGULAR_EXPRESSION "summary:" FAIL_REGULAR_EXPRESSION "Traceback")
+        # Recognition-scheduler pilot, smoke: one short synthetic scene through the real
+        # tracker, replayed under a few policies (docs/RECOGNITION_SCHEDULER_PILOT.md)
+        add_test(NAME help_recognition_scheduler
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/recognition_scheduler.py --help)
+        set_tests_properties(help_recognition_scheduler PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        add_test(NAME recognition_scheduler_smoke
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/recognition_scheduler.py
+                    --binary $<TARGET_FILE:attention> --check
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(recognition_scheduler_smoke PROPERTIES
+            PASS_REGULAR_EXPRESSION "check passed" FAIL_REGULAR_EXPRESSION "Traceback")
         # M11 scanpaths vs human: --help (imports numpy, hence the venv) + the
         # synthetic stack check (ceiling and map-driven readout clear the
         # floors; MultiMatch/ScanMatch/readout/ceiling exercised end to end,
