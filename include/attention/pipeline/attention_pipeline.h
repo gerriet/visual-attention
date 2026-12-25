@@ -8,6 +8,7 @@
 #include "attention/features/feature_extractor.h"
 #include "attention/fusion/fusion_strategy.h"
 #include "attention/fusion/priority_map.h"
+#include "attention/fusion/top_down_weights.h"
 #include "attention/pipeline/frame_source.h"
 #include "attention/selection/selection_strategy.h"
 #include <functional>
@@ -48,7 +49,15 @@ struct PipelineTiming
  */
 struct FeatureSpec
 {
-  std::string type;        // Registry key (e.g. "color", "symmetry")
+  std::string type; // Registry key (e.g. "color", "symmetry")
+  // Instance name: what this feature's map is called downstream (fusion
+  // weights, top-down weights, traces). Empty = the extractor's own name,
+  // which is the only possibility for a type instantiated once. Naming it
+  // lets the *same* type appear several times with different params — four
+  // orientation channels, the two colour-opponent axes apart — which the
+  // learned-weight rule (M20) needs, since it can only weight what the
+  // channel set keeps separate.
+  std::string name;
   bool enabled = true;     // Disabled features are configured but not run
   float weight = 1.0f;     // Fusion weight
   std::string params_yaml; // Feature-specific params as a YAML snippet
@@ -79,6 +88,7 @@ struct PipelineConfig
   // AttentionSystem's second stage). All weights default to 0 — the map stays
   // the thesis's bottom-up map unless configured otherwise.
   fusion::PriorityConfig priority;
+  fusion::TopDownWeightConfig top_down_weights; ///< M20: learned per-feature weights
 
   // Strategy-specific selection parameters as a YAML snippet (empty =
   // strategy defaults); see the strategy headers for keys
@@ -284,9 +294,11 @@ class AttentionPipeline
 
   // Components built from the configuration
   std::vector<std::unique_ptr<features::FeatureExtractor>> extractors_;
+  std::vector<std::string> extractor_names_;     // instance name per entry of extractors_
   std::map<std::string, float> feature_weights_; // instance name -> weight
   std::unique_ptr<fusion::FusionStrategy> fusion_;
-  std::unique_ptr<fusion::TopDownChannel> top_down_; // M17 priority map (may be inactive)
+  std::unique_ptr<fusion::TopDownChannel> top_down_;         // M17 priority map (may be inactive)
+  std::unique_ptr<fusion::TopDownWeights> top_down_weights_; // M20 learned weights (may be inactive)
   std::unique_ptr<selection::SelectionStrategy> selection_;
 
   // Current frame being processed

@@ -23,6 +23,7 @@ list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/opencv@4")
 find_package(OpenCV 4 REQUIRED)
 find_package(OpenMP)
 
+
 # yaml-cpp: prefer an installed CMake package config; the Homebrew prefix is
 # appended so a plain `brew install yaml-cpp` is found without configuration
 list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/yaml-cpp")
@@ -45,6 +46,7 @@ add_library(attention_core STATIC
     src/features/eccentricity_feature.cpp
     src/features/symmetry_feature.cpp
     src/features/stereo_feature.cpp
+    src/features/face_feature.cpp
     src/features/onset_feature.cpp
     src/features/spectral_residual_feature.cpp
     src/features/frequency_tuned_feature.cpp
@@ -52,15 +54,18 @@ add_library(attention_core STATIC
     src/features/image_signature_feature.cpp
     src/features/phase_spectrum_feature.cpp
     src/features/minimum_barrier_feature.cpp
+    src/util/haar_cascade.cpp
     src/features/debug_context.cpp
     src/features/feature_registry.cpp
     src/fusion/fusion.cpp
     src/fusion/priority_map.cpp
+    src/fusion/top_down_weights.cpp
     src/selection/selection.cpp
     src/selection/neural_field_selection.cpp
     src/selection/neural_field_3d.cpp
     src/selection/kalman_mot_selection.cpp
     src/selection/normalization_selection.cpp
+    src/selection/random_selection.cpp
     src/system/object_file.cpp
     src/system/behavior.cpp
     src/system/attention_system.cpp

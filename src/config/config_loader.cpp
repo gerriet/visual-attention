@@ -47,6 +47,7 @@ ConfigLoader::Config ConfigLoader::load(const std::string& yaml_path)
     if (yaml["priority"])
     {
       load_priority(yaml["priority"], config.pipeline.priority);
+      load_top_down_weights(yaml["priority"], config.pipeline.top_down_weights);
     }
 
     // Load output configuration
@@ -79,6 +80,24 @@ ConfigLoader::Config ConfigLoader::create_default()
   config.output_dir = "results/";
   config.display = false;
   return config;
+}
+
+void ConfigLoader::load_top_down_weights(const YAML::Node& node, fusion::TopDownWeightConfig& config)
+{
+  // Lives under `priority:` beside the M17 channels, since both answer "what
+  // does the task want" — but it is a separate struct because it acts on the
+  // feature maps rather than on the fused map.
+  if (node["top_down_factor"])
+  {
+    config.factor = node["top_down_factor"].as<float>();
+  }
+  if (node["top_down_weights"] && node["top_down_weights"].IsMap())
+  {
+    for (const auto& entry : node["top_down_weights"])
+    {
+      config.weights[entry.first.as<std::string>()] = entry.second.as<float>();
+    }
+  }
 }
 
 void ConfigLoader::load_priority(const YAML::Node& node, fusion::PriorityConfig& config)
@@ -161,8 +180,12 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
   // overrides) working unchanged.
   for (const auto& entry : features)
   {
-    const std::string type = entry.first.as<std::string>();
+    const std::string instance = entry.first.as<std::string>();
     const YAML::Node& node = entry.second;
+    // The key names the *instance*; `type:` names the registry entry when they
+    // differ. Without `type:` they are the same, which is every config written
+    // before this existed.
+    const std::string type = (node && node["type"]) ? node["type"].as<std::string>() : instance;
 
     if (!registry.has(type))
     {
@@ -175,10 +198,13 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
       throw std::runtime_error(msg.str());
     }
 
+    // Match on the instance name, falling back to the type for the default
+    // specs (which carry no explicit name).
     pipeline::FeatureSpec* spec = nullptr;
     for (auto& existing : config.features)
     {
-      if (existing.type == type)
+      const std::string existing_name = existing.name.empty() ? existing.type : existing.name;
+      if (existing_name == instance)
       {
         spec = &existing;
         break;
@@ -188,6 +214,11 @@ void ConfigLoader::load_features(const YAML::Node& features, pipeline::PipelineC
     {
       config.features.emplace_back(type);
       spec = &config.features.back();
+    }
+    spec->type = type;
+    if (instance != type)
+    {
+      spec->name = instance;
     }
 
     if (node["enabled"])

@@ -40,6 +40,7 @@ void AttentionPipeline::build_components()
   auto& registry = features::FeatureRegistry::instance();
 
   extractors_.clear();
+  extractor_names_.clear();
   feature_weights_.clear();
 
   for (const auto& spec : config_.features)
@@ -51,7 +52,9 @@ void AttentionPipeline::build_components()
 
     YAML::Node params = spec.params_yaml.empty() ? YAML::Node() : YAML::Load(spec.params_yaml);
     auto extractor = registry.create(spec.type, params);
-    feature_weights_[extractor->name()] = spec.weight;
+    const std::string instance = spec.name.empty() ? extractor->name() : spec.name;
+    feature_weights_[instance] = spec.weight;
+    extractor_names_.push_back(instance);
     extractors_.push_back(std::move(extractor));
   }
 
@@ -62,6 +65,7 @@ void AttentionPipeline::build_components()
 
   fusion_ = fusion::create_fusion_strategy(config_.fusion);
   top_down_ = std::make_unique<fusion::TopDownChannel>(config_.priority);
+  top_down_weights_ = std::make_unique<fusion::TopDownWeights>(config_.top_down_weights);
 
   selection::SelectionParams selection_params;
   selection_params.min_distance = config_.peak_min_distance;
@@ -288,11 +292,13 @@ void AttentionPipeline::extract_features(int pyramid_levels)
 {
   // Applicable extractors for this frame (e.g. color is skipped on grayscale)
   std::vector<features::FeatureExtractor*> active;
-  for (const auto& extractor : extractors_)
+  std::vector<std::string> active_names;
+  for (size_t i = 0; i < extractors_.size(); ++i)
   {
-    if (extractor->applicable(frame_))
+    if (extractors_[i]->applicable(frame_))
     {
-      active.push_back(extractor.get());
+      active.push_back(extractors_[i].get());
+      active_names.push_back(i < extractor_names_.size() ? extractor_names_[i] : extractors_[i]->name());
     }
   }
 
@@ -386,6 +392,13 @@ void AttentionPipeline::extract_features(int pyramid_levels)
     }
   }
 
+  // Give each map its *instance* name, so two instances of one type stay
+  // distinguishable everywhere downstream (fusion weights are keyed by it).
+  for (size_t i = 0; i < features_.size() && i < active_names.size(); ++i)
+  {
+    features_[i].name = active_names[i];
+  }
+
   // Store per-feature timing
   for (size_t i = 0; i < features_.size(); ++i)
   {
@@ -418,7 +431,26 @@ void AttentionPipeline::extract_features(int pyramid_levels)
 
 void AttentionPipeline::integrate_features()
 {
+  // No feature applied to this frame. That is not a configuration error —
+  // build_components() already rejects a pipeline with nothing enabled — it
+  // means every enabled feature was inapplicable here, which happens on frame 0
+  // of a stream whose only feature is temporal (a motion-only profile, e.g.
+  // configs/control_motion_roi.yaml). The honest answer is "nothing is salient
+  // yet", not a crash.
+  if (features_.empty())
+  {
+    saliency_ = core::SaliencyMap(cv::Mat::zeros(frame_.size(), CV_32F));
+    return;
+  }
+
   cv::Mat fused = fusion_->fuse(features_, feature_weights_, frame_.size());
+  // M20: learned per-feature weights (the VOCUS rule) mix a top-down map built
+  // from the *individual* feature maps into the fused one. Before the M17
+  // channel on purpose: this one answers "which channels matter for this
+  // target", the next "where is it plausible", and a dense prior should
+  // modulate the already channel-weighted map rather than be weighted by it.
+  // Inactive config returns `fused` untouched.
+  fused = top_down_weights_->apply(fused, features_);
   // M17: fold the top-down task-relevance channel into the master map,
   // turning it into a priority map. Inactive config returns `fused` untouched.
   fused = top_down_->apply(fused, frame_.image);
