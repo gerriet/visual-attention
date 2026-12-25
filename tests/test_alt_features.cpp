@@ -188,3 +188,48 @@ TEST_CASE("alternative features are reachable through the registry", "[alt][regi
     CHECK(extractor->name() == name);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Gabor bank level range (performance): levels no feature reads are not
+// filtered, and what is filtered is bit-identical to the full bank.
+// ---------------------------------------------------------------------------
+#include "attention/features/orientation_feature.h"
+
+TEST_CASE("Gabor bank skips unread levels and leaves the orientation map unchanged", "[perf][gabor]")
+{
+  cv::Mat image(120, 160, CV_8UC3);
+  cv::randu(image, cv::Scalar::all(0), cv::Scalar::all(255));
+  cv::GaussianBlur(image, image, cv::Size(5, 5), 0);
+
+  using attention::features::OrientationFeature;
+  OrientationFeature feature;
+  const auto req = feature.gabor_requirement();
+  REQUIRE(req.min_level == OrientationFeature::kFirstCenterScale);
+
+  attention::core::Frame full(image);
+  full.compute_pyramids(9);
+  full.compute_gabor_bank(9, req.orientations, req.wavelength, req.bandwidth, 0);
+
+  attention::core::Frame partial(image);
+  partial.compute_pyramids(9);
+  partial.compute_gabor_bank(9, req.orientations, req.wavelength, req.bandwidth, req.min_level);
+
+  const auto& bank = partial.gabor_bank(req.orientations, req.wavelength, req.bandwidth);
+  REQUIRE(bank.size() == 9);
+  for (int level = 0; level < 9; ++level)
+  {
+    REQUIRE(static_cast<int>(bank[level].size()) == req.orientations); // same shape as a full bank
+    for (int o = 0; o < req.orientations; ++o)
+    {
+      CHECK(bank[level][o].empty() == (level < req.min_level));
+    }
+  }
+
+  const cv::Mat a = feature.extract(full).data;
+  const cv::Mat b = feature.extract(partial).data;
+  CHECK(cv::norm(a, b, cv::NORM_INF) == 0.0);
+
+  // A later request for the skipped levels fills them in
+  partial.compute_gabor_bank(9, req.orientations, req.wavelength, req.bandwidth, 0);
+  CHECK_FALSE(partial.gabor_bank(req.orientations, req.wavelength, req.bandwidth)[0][0].empty());
+}

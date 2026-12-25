@@ -130,6 +130,10 @@ target_link_libraries(field_dynamics PRIVATE attention_core)
 add_executable(world_model examples/world_model.cpp)
 target_link_libraries(world_model PRIVATE attention_core)
 
+# Per-stage nanosecond timing of the pipeline and second stage (tools/bench_all.py drives it)
+add_executable(bench_pipeline examples/bench_pipeline.cpp)
+target_link_libraries(bench_pipeline PRIVATE attention_core)
+
 # Tests
 include(CTest)
 if(BUILD_TESTING)

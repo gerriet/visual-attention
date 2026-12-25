@@ -61,47 +61,76 @@ void Frame::compute_pyramids(int levels)
   pyramids_computed = true;
 }
 
-void Frame::compute_gabor_bank(int levels, int num_orientations, double wavelength, double bandwidth)
+void Frame::compute_gabor_bank(int levels, int num_orientations, double wavelength, double bandwidth, int min_level)
 {
   if (!pyramids_computed)
   {
     compute_pyramids(levels);
   }
 
-  int actual_levels = std::min(levels, static_cast<int>(gray_pyramid.size()));
+  const int actual_levels = std::min(levels, static_cast<int>(gray_pyramid.size()));
+  const int first_level = std::max(0, std::min(min_level, actual_levels));
   GaborBankKey key{num_orientations, wavelength, bandwidth};
-
-  auto it = gabor_banks.find(key);
-  if (it != gabor_banks.end() && static_cast<int>(it->second.size()) >= actual_levels)
-  {
-    return; // Already have this bank with enough levels
-  }
 
   // Note: no incremental "extend with more orientations" path. Orientation
   // angles are spaced 180°/num_orientations, so a bank with a different
-  // count is a different bank (see GaborBankKey).
-  GaborBank bank(actual_levels);
-
-  for (int level = 0; level < actual_levels; ++level)
+  // count is a different bank (see GaborBankKey). Levels, in contrast, are
+  // independent: a request fills in only the levels still missing.
+  GaborBank& bank = gabor_banks[key];
+  // Levels not computed keep one empty Mat per orientation, so that a consumer
+  // indexing [level][orientation] (the orientation feature transposes the bank)
+  // sees the same shape as for a full bank
+  while (static_cast<int>(bank.size()) < actual_levels)
   {
-    const cv::Mat& source = gray_pyramid[level];
-    bank[level].resize(num_orientations);
-
-    for (int orient = 0; orient < num_orientations; ++orient)
-    {
-      double theta = M_PI * orient / num_orientations; // Orientation angle
-
-      cv::Mat gabor_kernel = create_gabor_kernel(wavelength, theta, bandwidth);
-
-      cv::Mat gabor_response;
-      cv::filter2D(source, gabor_response, CV_32F, gabor_kernel);
-
-      // Store magnitude
-      bank[level][orient] = cv::abs(gabor_response);
-    }
+    bank.emplace_back(num_orientations);
   }
 
-  gabor_banks[key] = std::move(bank);
+  auto has_level = [&](int level)
+  { return static_cast<int>(bank[level].size()) == num_orientations && !bank[level][0].empty(); };
+
+  struct Task
+  {
+    int level;
+    int orient;
+  };
+  std::vector<Task> tasks;
+  for (int level = first_level; level < actual_levels; ++level)
+  {
+    if (has_level(level))
+    {
+      continue;
+    }
+    for (int orient = 0; orient < num_orientations; ++orient)
+    {
+      tasks.push_back({level, orient});
+    }
+  }
+  if (tasks.empty())
+  {
+    return;
+  }
+
+  // The kernel depends on the orientation only: build each once, not once per level
+  std::vector<cv::Mat> kernels(num_orientations);
+  for (int orient = 0; orient < num_orientations; ++orient)
+  {
+    kernels[orient] = create_gabor_kernel(wavelength, M_PI * orient / num_orientations, bandwidth);
+  }
+
+  // Every (level, orientation) filter is independent and writes its own slot, so
+  // running them concurrently leaves the responses bit-identical. This runs
+  // before the feature threads start, so nothing else is competing for cores.
+  cv::parallel_for_(cv::Range(0, static_cast<int>(tasks.size())),
+                    [&](const cv::Range& range)
+                    {
+                      for (int t = range.start; t < range.end; ++t)
+                      {
+                        const Task& task = tasks[t];
+                        cv::Mat response;
+                        cv::filter2D(gray_pyramid[task.level], response, CV_32F, kernels[task.orient]);
+                        bank[task.level][task.orient] = cv::abs(response); // magnitude
+                      }
+                    });
 }
 
 const Frame::GaborBank& Frame::gabor_bank(int num_orientations, double wavelength, double bandwidth) const

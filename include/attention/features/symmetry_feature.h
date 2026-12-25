@@ -105,10 +105,33 @@ class SymmetryFeature : public FeatureExtractor
   Config config_;
   float energy_calibration_ = 1.0f; // 1 / (quadrature response to a unit step edge)
 
+  // Everything below depends on the configuration only, so it is built once
+  // here instead of once per frame (the frame then only filters).
+  // One non-zero entry of a box kernel: the offset from the output pixel and the
+  // weight. The kernel is two small boxes (a few dozen taps in a window of
+  // 40+ px), so summing the taps directly is far cheaper than the dense
+  // filter2D, which OpenCV runs through a DFT at that size.
+  struct Tap
+  {
+    int dx;
+    int dy;
+    float weight;
+  };
+  struct BandKernel
+  {
+    std::vector<Tap> taps;
+    float normalization = 1.0f;
+  };
+  /// Sum of weighted, shifted copies of src (the box-kernel correlation, zero outside).
+  static void accumulate_taps(const cv::Mat& src, const std::vector<Tap>& taps, cv::Mat& dst);
+  std::vector<std::pair<cv::Mat, cv::Mat>> gabor_kernels_; // (even, odd) per orientation
+  // [scale][band][orientation]; bands are the radii min_radius, +step, ... <= max_radius
+  std::vector<std::vector<std::vector<BandKernel>>> band_kernels_;
+
   /// Quadrature Gabor energy per orientation, calibrated, clipped, border cleared.
   std::vector<cv::Mat> edge_energy(const cv::Mat& gray_float) const;
-  /// Steps 2-3 at one scale.
-  cv::Mat symmetry_at_scale(const std::vector<cv::Mat>& energy, const ScaleConfig& scale) const;
+  /// Steps 2-3 at scale `scale_index` of Config::scales.
+  cv::Mat symmetry_at_scale(const std::vector<cv::Mat>& energy, std::size_t scale_index) const;
   /// The two-box summation kernel for one orientation and radius, and its
   /// normalization (box pixel count * orientations / 2).
   cv::Mat box_kernel(float orientation_degrees, int radius, int step, int width, float& normalization) const;

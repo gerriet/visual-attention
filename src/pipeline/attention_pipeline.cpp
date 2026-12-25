@@ -18,6 +18,16 @@ namespace attention
 namespace pipeline
 {
 
+namespace
+{
+using SteadyClock = std::chrono::steady_clock;
+
+long long ns_between(SteadyClock::time_point a, SteadyClock::time_point b)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count();
+}
+} // namespace
+
 AttentionPipeline::AttentionPipeline() : config_()
 {
   build_components();
@@ -132,6 +142,8 @@ void AttentionPipeline::process()
   saliency_ = core::SaliencyMap();
   timing_ = PipelineTiming(); // Reset timing
 
+  const auto t_process_start = SteadyClock::now();
+
   // Inject the previous frame's grayscale (carried in RunState) so temporal
   // features (onset) can compute a difference. Empty on the first frame and
   // for independent stills — those features declare themselves inapplicable.
@@ -143,6 +155,7 @@ void AttentionPipeline::process()
   frame_.compute_pyramids(pyramid_levels);
   auto t_pyramid_end = std::chrono::high_resolution_clock::now();
   timing_.pyramid_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t_pyramid_end - t_pyramid_start).count();
+  timing_.ns.pyramid_ns = ns_between(t_pyramid_start, t_pyramid_end);
 
   // Step 1: Extract features (with per-feature timing)
   extract_features(pyramid_levels);
@@ -151,6 +164,7 @@ void AttentionPipeline::process()
   auto t_integrate_start = std::chrono::high_resolution_clock::now();
   integrate_features();
   auto t_integrate_end = std::chrono::high_resolution_clock::now();
+  timing_.ns.fusion_ns = ns_between(t_integrate_start, t_integrate_end);
   timing_.integration_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(t_integrate_end - t_integrate_start).count();
 
@@ -161,7 +175,10 @@ void AttentionPipeline::process()
   timing_.peak_detection_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(t_peaks_end - t_peaks_start).count();
 
+  timing_.ns.selection_ns = ns_between(t_peaks_start, t_peaks_end);
+
   // Print timing breakdown with aligned columns
+  const auto t_log_start = SteadyClock::now();
   std::cout << "    Pyramid computation:     " << timing_.pyramid_ms << " ms" << std::endl;
 
   // Find longest feature name for alignment
@@ -180,6 +197,8 @@ void AttentionPipeline::process()
   }
   std::cout << "    Integration:             " << timing_.integration_ms << " ms" << std::endl;
   std::cout << "    Peak detection:          " << timing_.peak_detection_ms << " ms" << std::endl;
+
+  timing_.ns.log_ns = ns_between(t_log_start, SteadyClock::now());
 
   // Handle debug output if debugging is enabled
   if (is_debugging_enabled())
@@ -226,6 +245,7 @@ void AttentionPipeline::process()
   // Remember this frame's grayscale for the next frame's temporal features.
   // Independent stills reset RunState between frames (main.cpp batch mode), so
   // this only chains within a temporal stream.
+  const auto t_tail_start = SteadyClock::now();
   if (frame_.image.channels() == 3)
   {
     cv::cvtColor(frame_.image, run_state_.previous_gray, cv::COLOR_BGR2GRAY);
@@ -234,6 +254,8 @@ void AttentionPipeline::process()
   {
     run_state_.previous_gray = frame_.image.clone();
   }
+  timing_.ns.tail_ns = ns_between(t_tail_start, SteadyClock::now());
+  timing_.ns.total_ns = ns_between(t_process_start, SteadyClock::now());
 
   processed_ = true;
   ++run_state_.frame_index;
@@ -305,19 +327,25 @@ void AttentionPipeline::extract_features(int pyramid_levels)
   // Pre-compute every Gabor bank the active features require BEFORE parallel
   // extraction (banks are keyed by parameters and deduplicated); extraction
   // threads then only read shared Frame state
+  const auto t_gabor_start = SteadyClock::now();
   for (const auto* extractor : active)
   {
     auto requirement = extractor->gabor_requirement();
     if (requirement.orientations > 0)
     {
+      // Debug output shows level 0 of the bank, so debugging filters every level
       frame_.compute_gabor_bank(pyramid_levels, requirement.orientations, requirement.wavelength,
-                                requirement.bandwidth);
+                                requirement.bandwidth, is_debugging_enabled() ? 0 : requirement.min_level);
     }
   }
+
+  timing_.ns.gabor_ns = ns_between(t_gabor_start, SteadyClock::now());
 
   // Extract features (with optional debugging)
   features_.resize(active.size());
   std::vector<long> durations(active.size());
+  std::vector<long long> durations_ns(active.size());
+  const auto t_features_start = SteadyClock::now();
 
   // Clear previous debug contexts
   debug_contexts_.clear();
@@ -339,9 +367,20 @@ void AttentionPipeline::extract_features(int pyramid_levels)
 
       auto t_end = std::chrono::high_resolution_clock::now();
       durations[i] = std::chrono::duration_cast<std::chrono::milliseconds>(t_end - t_start).count();
+      durations_ns[i] = ns_between(t_start, t_end);
 
       // Store debug context
       debug_contexts_[features_[i].name] = std::move(debug);
+    }
+  }
+  else if (serial_features_)
+  {
+    for (size_t i = 0; i < active.size(); ++i)
+    {
+      const auto t_start = SteadyClock::now();
+      features_[i] = active[i]->extract(frame_);
+      durations_ns[i] = ns_between(t_start, SteadyClock::now());
+      durations[i] = durations_ns[i] / 1000000;
     }
   }
   else
@@ -355,7 +394,7 @@ void AttentionPipeline::extract_features(int pyramid_levels)
     for (size_t i = 0; i < active.size(); ++i)
     {
       threads.emplace_back(
-          [this, i, &active, &durations, &errors]()
+          [this, i, &active, &durations, &durations_ns, &errors]()
           {
             // Capture any feature exception instead of letting it escape the
             // thread (which would call std::terminate). It is rethrown after
@@ -367,6 +406,7 @@ void AttentionPipeline::extract_features(int pyramid_levels)
               features_[i] = active[i]->extract(frame_);
               auto t_end = std::chrono::high_resolution_clock::now();
               durations[i] = std::chrono::duration_cast<std::chrono::milliseconds>(t_end - t_start).count();
+              durations_ns[i] = ns_between(t_start, t_end);
             }
             catch (...)
             {
@@ -392,6 +432,8 @@ void AttentionPipeline::extract_features(int pyramid_levels)
     }
   }
 
+  timing_.ns.features_ns = ns_between(t_features_start, SteadyClock::now());
+
   // Give each map its *instance* name, so two instances of one type stay
   // distinguishable everywhere downstream (fusion weights are keyed by it).
   for (size_t i = 0; i < features_.size() && i < active_names.size(); ++i)
@@ -403,6 +445,7 @@ void AttentionPipeline::extract_features(int pyramid_levels)
   for (size_t i = 0; i < features_.size(); ++i)
   {
     timing_.feature_ms[features_[i].name] = durations[i];
+    timing_.ns.feature_ns[features_[i].name] = durations_ns[i];
   }
 
   // Publish the depth cue (if a depth-producing feature ran) so the 3D

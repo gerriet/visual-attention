@@ -85,6 +85,18 @@ class AttentionSystem
     double ms = 0.0;
   };
 
+  // Wall time of the last frame's second stage, nanoseconds (monotonic clock).
+  // Covers what PipelineTiming does not: everything after the saliency map.
+  struct StageTimingNs
+  {
+    long long camera_ns = 0;     // camera-motion compensation (0 when off)
+    long long clusters_ns = 0;   // priority map + segmentation / field clusters (+ proto-objects)
+    long long update_ns = 0;     // object-file correspondence and value decay
+    long long behavior_ns = 0;   // focus selection + history bookkeeping
+    long long processors_ns = 0; // recognition processors on the focus
+    long long total_ns = 0;
+  };
+
   struct Config
   {
     pipeline::PipelineConfig pipeline;
@@ -233,6 +245,8 @@ class AttentionSystem
   // RunState::field_activity.
   const cv::Mat& field_activity() const { return field_activity_; }
   const Config& config() const { return config_; }
+  // Per-stage time of the most recent second stage (zero in Feature mode).
+  const StageTimingNs& second_stage_timing() const { return stage2_timing_; }
 
   // Segment a fused saliency (priority) map into candidate object clusters —
   // what the second stage does every frame, against the current pipeline
@@ -247,11 +261,15 @@ class AttentionSystem
  private:
   // Mean of every pipeline feature map over a region (Cluster::features).
   std::vector<float> feature_means(const cv::Mat& region) const;
+  // The same for a mask given only inside `box` of a `map_size` frame.
+  std::vector<float> feature_means(const cv::Mat& region_in_box, const cv::Rect& box, const cv::Size& map_size) const;
 
   // The proto-object(s) under one salient cluster (see Config::proto_objects);
   // empty = background.
   std::vector<Cluster> proto_objects(const cv::Mat& region, const cv::Mat& image, const Cluster& cluster,
                                      const cv::Vec3f& ground) const;
+
+  StageTimingNs stage2_timing_;
 
   // Run the second stage for the current pipeline frame.
   void process_second_stage();

@@ -31,7 +31,7 @@ set_tests_properties(field_dynamics_smoke PROPERTIES PASS_REGULAR_EXPRESSION "cy
 add_test(NAME world_model_smoke COMMAND world_model --runs 2 --static 1 --dynamic 1 --frames 12)
 set_tests_properties(world_model_smoke PROPERTIES PASS_REGULAR_EXPRESSION "\"two_stage\": \\[")
 
-foreach(bin attention pipeline_test debug_color field_dynamics world_model)
+foreach(bin attention pipeline_test debug_color field_dynamics world_model bench_pipeline)
     add_test(NAME help_${bin} COMMAND ${bin} --help)
     set_tests_properties(help_${bin} PROPERTIES PASS_REGULAR_EXPRESSION "Usage")
 endforeach()

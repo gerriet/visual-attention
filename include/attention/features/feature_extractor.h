@@ -63,6 +63,7 @@ class FeatureExtractor
     int orientations = 0;
     double wavelength = 4.0;
     double bandwidth = 1.0;
+    int min_level = 0; // lowest pyramid level the feature reads (lower levels are not filtered)
   };
 
   virtual GaborRequirement gabor_requirement() const { return {}; }

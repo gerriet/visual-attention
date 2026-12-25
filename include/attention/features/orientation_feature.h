@@ -42,9 +42,13 @@ class OrientationFeature : public FeatureExtractor
   core::FeatureMap extract(const core::Frame& frame, DebugContext& debug) const override;
   std::string name() const override { return "orientation"; }
 
+  // Centre scales of the centre-surround maps (Itti-Koch: 2, 3, 4). Levels below
+  // the first are never read, so the Gabor bank is not computed for them.
+  static constexpr int kFirstCenterScale = 2;
+
   GaborRequirement gabor_requirement() const override
   {
-    return {config_.num_orientations, config_.wavelength, config_.bandwidth};
+    return {config_.num_orientations, config_.wavelength, config_.bandwidth, kFirstCenterScale};
   }
 
  private:
