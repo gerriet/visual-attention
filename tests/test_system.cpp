@@ -5,7 +5,9 @@
 #include "attention/system/attention_system.h"
 #include "attention/system/behavior.h"
 #include "attention/system/object_file.h"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -842,5 +844,186 @@ TEST_CASE("trace writer: one record per frame, fixed map scales", "[system][trac
   CHECK(json.find("\"field_range\"") != std::string::npos);
   CHECK(json.find("attention-trace-frame/v1") != std::string::npos);
 
+  fs::remove_all(dir);
+}
+
+// ---- External object source (H9 oracle, first slice of M21) ----
+
+namespace
+{
+// Two label images' worth of objects on a 200x160 frame: id 1 a 40x30 box, id 2 a 30x30 box,
+// id 3 a 3x3 speck (below the minimum size).
+cv::Mat label_image()
+{
+  cv::Mat ids = cv::Mat::zeros(160, 200, CV_8UC1);
+  ids(cv::Rect(20, 30, 40, 30)).setTo(1);
+  ids(cv::Rect(120, 90, 30, 30)).setTo(2);
+  ids(cv::Rect(180, 10, 3, 3)).setTo(3);
+  return ids;
+}
+
+fs::path masks_dir(const std::string& name)
+{
+  const fs::path dir = fs::temp_directory_path() / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  return dir;
+}
+
+system::AttentionSystem::Config external_config(const fs::path& dir, bool identity)
+{
+  system::AttentionSystem::Config cfg;
+  system::AttentionSystem::apply_config_yaml("cluster_source: external\nexternal_masks: \"" + dir.string() +
+                                                 "\"\nexternal_identity: " + (identity ? "true" : "false") + "\n",
+                                             cfg);
+  cfg.pipeline.selection = "nms";
+  return cfg;
+}
+
+cv::Mat textured_frame()
+{
+  cv::Mat frame(160, 200, CV_8UC3);
+  cv::RNG rng(3);
+  rng.fill(frame, cv::RNG::UNIFORM, 0, 255);
+  frame(cv::Rect(20, 30, 40, 30)).setTo(cv::Scalar(255, 0, 0)); // id 1 is blue
+  return frame;
+}
+} // namespace
+
+TEST_CASE("external source: masks become clusters with bbox, centroid, size", "[system][external]")
+{
+  const fs::path dir = masks_dir("h9_masks_clusters");
+  cv::imwrite((dir / "f000.png").string(), label_image());
+  system::AttentionSystem sys(external_config(dir, false));
+  sys.reset();
+  sys.process_frame(textured_frame(), "somewhere/f000.jpg");
+
+  const cv::Mat saliency = cv::Mat::zeros(160, 200, CV_32F);
+  const auto clusters = sys.external_clusters(saliency, "f000");
+  REQUIRE(clusters.size() == 2); // the 9-pixel speck is below external_min_pixels
+  CHECK(clusters[0].identity == 1);
+  CHECK(clusters[0].bbox == cv::Rect(20, 30, 40, 30));
+  CHECK(clusters[0].size == 1200);
+  CHECK(clusters[0].centroid == cv::Point(40, 45)); // (19.5 + 0.5, 29.5 + 0.5) of the box
+  CHECK(clusters[1].identity == 2);
+  CHECK(clusters[1].bbox == cv::Rect(120, 90, 30, 30));
+  // The second stage used the same source on that frame
+  REQUIRE(sys.active_files().size() == 2);
+  CHECK(sys.scanpath().size() == 1);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("external source: saliency, features and colour are taken under the mask", "[system][external]")
+{
+  const fs::path dir = masks_dir("h9_masks_means");
+  cv::imwrite((dir / "f000.png").string(), label_image());
+  system::AttentionSystem sys(external_config(dir, false));
+  sys.reset();
+  sys.process_frame(textured_frame(), "f000.jpg");
+
+  cv::Mat saliency = cv::Mat::zeros(160, 200, CV_32F);
+  saliency(cv::Rect(20, 30, 40, 30)).setTo(0.2f);
+  saliency(cv::Rect(120, 90, 30, 30)).setTo(0.8f);
+  const auto clusters = sys.external_clusters(saliency, "f000");
+  REQUIRE(clusters.size() == 2);
+  CHECK(clusters[0].mean_saliency == Catch::Approx(0.2f));
+  CHECK(clusters[1].mean_saliency == Catch::Approx(0.8f));
+  CHECK(clusters[0].appearance[0] == Catch::Approx(255.0f)); // BGR of the blue box
+  CHECK(clusters[0].appearance[1] == Catch::Approx(0.0f));
+  const auto& features = sys.pipeline().get_features();
+  REQUIRE(clusters[0].features.size() == features.size());
+  REQUIRE(!features.empty());
+  cv::Mat region = cv::Mat::zeros(160, 200, CV_8U);
+  region(cv::Rect(20, 30, 40, 30)).setTo(255);
+  cv::Mat mask = region;
+  if (mask.size() != features[0].data.size())
+  {
+    cv::resize(region, mask, features[0].data.size(), 0, 0, cv::INTER_NEAREST);
+  }
+  CHECK(clusters[0].features[0] == Catch::Approx(static_cast<float>(cv::mean(features[0].data, mask)[0])));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("external source: a frame without a label image has no objects", "[system][external]")
+{
+  const fs::path dir = masks_dir("h9_masks_missing");
+  cv::imwrite((dir / "f000.png").string(), label_image());
+  system::AttentionSystem sys(external_config(dir, false));
+  sys.reset();
+  sys.process_frame(textured_frame(), "f000.jpg");
+  CHECK(sys.active_files().size() == 2);
+  sys.process_frame(textured_frame(), "f001.jpg"); // no f001.png: not an error
+  CHECK(sys.active_files().empty());
+  CHECK(sys.current_focus() == nullptr);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("external source: a missing directory or a colour mask is an error", "[system][external]")
+{
+  system::AttentionSystem::Config cfg;
+  CHECK_THROWS_WITH(system::AttentionSystem::apply_config_yaml("cluster_source: external\n", cfg),
+                    Catch::Matchers::ContainsSubstring("external_masks"));
+  CHECK_THROWS(system::AttentionSystem(external_config(fs::temp_directory_path() / "h9_no_such_dir", false)));
+
+  const fs::path dir = masks_dir("h9_masks_colour");
+  cv::imwrite((dir / "f000.png").string(), cv::Mat(160, 200, CV_8UC3, cv::Scalar(1, 2, 3)));
+  system::AttentionSystem sys(external_config(dir, false));
+  sys.reset();
+  CHECK_THROWS(sys.process_frame(textured_frame(), "f000.jpg"));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("external identity: the label is the id, kept across a gap with its history", "[system][external]")
+{
+  system::ObjectFileStore::Config store_cfg;
+  store_cfg.identity_from_clusters = true;
+  system::ObjectFileStore store(store_cfg);
+  auto with_id = [](int id, int x, int y)
+  {
+    system::Cluster c = cluster_at(x, y, 0.5f);
+    c.identity = id;
+    return c;
+  };
+  store.update({with_id(5, 20, 20), with_id(7, 100, 100)}, 0);
+  REQUIRE(store.active_files().size() == 2);
+  CHECK(store.active_files()[0].label == 5);
+  CHECK(store.active_files()[1].label == 7);
+  store.mark_selected(5, 0);
+
+  store.update({with_id(7, 102, 100)}, 1); // 5 is gone for a long while
+  for (int f = 2; f < 60; ++f)
+  {
+    store.update({with_id(7, 102, 100)}, f);
+  }
+  REQUIRE(store.active_files().size() == 1);
+  CHECK(store.inactive_files().size() == 1); // never aged out
+
+  store.update({with_id(5, 300, 250), with_id(7, 102, 100)}, 60); // far from where it left
+  REQUIRE(store.active_files().size() == 2);
+  const auto* back = store.find_active(5);
+  REQUIRE(back != nullptr);
+  CHECK(back->centroid == cv::Point(300, 250));
+  CHECK(back->last_selected_frame == 0); // its history survived
+  CHECK(store.inactive_files().empty());
+
+  CHECK_THROWS(store.update({with_id(5, 1, 1), with_id(5, 2, 2)}, 61)); // duplicate identity
+  CHECK_THROWS(store.update({cluster_at(1, 1, 0.5f)}, 62));             // no identity
+}
+
+TEST_CASE("external identity off: the tracker corresponds the clusters", "[system][external]")
+{
+  const fs::path dir = masks_dir("h9_masks_tracker");
+  cv::imwrite((dir / "f000.png").string(), label_image());
+  cv::Mat shifted = cv::Mat::zeros(160, 200, CV_8UC1);
+  shifted(cv::Rect(22, 30, 40, 30)).setTo(1);
+  shifted(cv::Rect(122, 90, 30, 30)).setTo(2);
+  cv::imwrite((dir / "f001.png").string(), shifted);
+  system::AttentionSystem sys(external_config(dir, false));
+  sys.reset();
+  sys.process_frame(textured_frame(), "f000.jpg");
+  const int first = label_near(sys.object_store(), {40, 45});
+  sys.process_frame(textured_frame(), "f001.jpg");
+  CHECK(first != 0);
+  CHECK(label_near(sys.object_store(), {42, 45}) == first); // tracked by position, not by id
   fs::remove_all(dir);
 }

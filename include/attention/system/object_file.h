@@ -28,6 +28,9 @@ struct Cluster
   // the activity cluster"). Empty when there are no feature maps.
   std::vector<float> features;
   cv::Point2f centroid_exact = cv::Point2f(-1.0f, -1.0f); // sub-pixel centroid where the source has one
+  // Ground-truth identity from an external object source (> 0); 0 = none. Only read when
+  // ObjectFileStore::Config::identity_from_clusters is set.
+  int identity = 0;
 };
 
 /**
@@ -192,6 +195,11 @@ class ObjectFileStore
     double reid_colour_gate = 25.0; // colour L2 (0-255): a look-alike, revived wherever it reappears
     double reid_colour_veto = 60.0; // colour L2 (0-255): looks different — never the same object
     double gate_growth = 1.5;       // gate widening per frame unseen, × the file's last speed (px/frame)
+    // Oracle (H9): the cluster's `identity` IS the file's label — a perfect tracker that bypasses
+    // correspondence. A file whose object is absent goes inactive and keeps its history; it is
+    // revived, never aged out, when its identity returns. Every cluster must carry identity > 0,
+    // unique within the frame (update() throws std::invalid_argument otherwise).
+    bool identity_from_clusters = false;
   };
 
   ObjectFileStore() : ObjectFileStore(Config{}) {}
@@ -234,7 +242,10 @@ class ObjectFileStore
   void displace(const cv::Point2f& shift);
 
  private:
-  ObjectFile make_file(const Cluster& cluster, int frame);
+  // `label` > 0 overrides the running label counter (identity_from_clusters).
+  ObjectFile make_file(const Cluster& cluster, int frame, int label = 0);
+  // identity_from_clusters: files keyed by cluster.identity.
+  void update_by_identity(const std::vector<Cluster>& clusters, int frame);
   void update_file(ObjectFile& file, const Cluster& cluster, int frame);
   // Rule::Thesis (see there); update() dispatches to it.
   void update_thesis(const std::vector<Cluster>& clusters, int frame);

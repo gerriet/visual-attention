@@ -105,12 +105,25 @@ class AttentionSystem
     //     pipeline's own selection may stay "nms", so that no second field
     //     runs), its defaults otherwise. The segment_* and proto_* keys below
     //     do not apply.
+    //   External: an oracle / offline object source (H9, first slice of M21): one
+    //     cluster per object id of a label image read per frame from
+    //     external_masks (see external_clusters()). Saliency becomes a score on
+    //     the proposals; the segment_* and proto_* keys do not apply.
     enum class ClusterSource
     {
       Saliency,
-      Field
+      Field,
+      External
     };
     ClusterSource cluster_source = ClusterSource::Saliency;
+    // External source: directory of 8-bit single-channel label images named
+    // <frame stem>.png (pixel = object id, 0 = background); a frame without a
+    // file has no objects. A directory that does not exist is an error.
+    std::string external_masks;
+    // External source: the ids are the object files' labels (a perfect tracker)
+    // instead of going through the tracker's correspondence.
+    bool external_identity = false;
+    int external_min_pixels = 50; // an id with fewer pixels in a frame is not an object there
 
     // Camera-motion compensation (thesis §7.2.2: "the coordinate systems are
     // adjusted by the camera movement"). The global shift between consecutive
@@ -165,7 +178,8 @@ class AttentionSystem
   /**
    * Apply a config file's `attention_system:` section (raw YAML, as kept by
    * ConfigLoader) to `config`. Keys: segment_fraction, segment_min,
-   * cluster_source (saliency | field), camera_compensation, camera_max_shift,
+   * cluster_source (saliency | field | external), external_masks (required
+   * for external), external_identity, external_min_pixels, camera_compensation, camera_max_shift,
    * min_cluster_size, segment_close, max_cluster_fraction, proto_objects,
    * proto_min_contrast, proto_tolerance, proto_window, and
    * object_files: { correspondence (position | thesis), feature_tolerance,
@@ -239,6 +253,12 @@ class AttentionSystem
   // frame; the two-argument form takes the frame explicitly (public for tests).
   std::vector<Cluster> segment(const cv::Mat& saliency) const;
   std::vector<Cluster> segment(const cv::Mat& saliency, const cv::Mat& image) const;
+
+  // Config::ClusterSource::External: one cluster per object id of the label
+  // image `<external_masks>/<frame_stem>.png` (none if the file is absent), on
+  // the saliency map's grid. Mean saliency, feature means and colour are taken
+  // under each id's mask, as for a saliency segment; Cluster::identity is the id.
+  std::vector<Cluster> external_clusters(const cv::Mat& saliency, const std::string& frame_stem);
 
   // Config::ClusterSource::Field: relax the field on this frame's map and
   // return its activity clusters (stateful: the field's activity persists).

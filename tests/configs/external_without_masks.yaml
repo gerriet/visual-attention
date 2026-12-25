@@ -1,0 +1,6 @@
+# CLI test fixture: an external object source with nowhere to read the objects from.
+features:
+  symmetry:
+    enabled: false
+attention_system:
+  cluster_source: external
