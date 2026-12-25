@@ -24,6 +24,11 @@ PALETTE = [
     (220, 110, 30), (200, 70, 210), (40, 210, 210), (240, 130, 170),
 ]
 PALETTE_NAMES = ["red", "green", "blue", "yellow", "orange", "magenta", "cyan", "pink"]
+# Four more (appended, so the first eight and every old seed are unchanged), for
+# 12-object scenes with distinct colours (H7 baselines study).
+BASE_PALETTE = list(PALETTE)  # what every pre-existing scene cycles through
+PALETTE += [(170, 225, 40), (130, 80, 230), (150, 95, 55), (235, 235, 235)]
+PALETTE_NAMES += ["lime", "violet", "brown", "white"]
 
 # --tags (M19): each object carries a short code, legible only at native
 # resolution. Easily confused glyphs (O/0, I/1, S/5, B/8, Z/2) are left out.
@@ -34,15 +39,31 @@ TAG_DIGITS = "34679"
 def object_color(i, args):
     """Distractors cycle the non-red palette; the search target (if any) is red."""
     if args.target is None:
-        return PALETTE[i % len(PALETTE)]
+        pool = PALETTE if (args.tags and args.objects > len(BASE_PALETTE)) else BASE_PALETTE
+        return pool[i % len(pool)]
     if i == args.target:
         return PALETTE[0]  # red — the colour-defined search target
-    distractors = PALETTE[1:]
+    distractors = BASE_PALETTE[1:]
     return distractors[i % len(distractors)]
+
+
+def assign_colours(args):
+    """--colours N: every object takes one of N palette colours (balanced, in a
+    random order) drawn from a stream separate from the trajectories, so a
+    seed's motion and codes are the same whatever N is. None when 0 (the
+    default: one distinct colour per object)."""
+    n = getattr(args, "colours", 0)
+    if not n:
+        return None
+    rng = np.random.RandomState(args.seed + 104729)
+    chosen = rng.choice(len(PALETTE), size=n, replace=False)
+    order = rng.permutation(args.objects)
+    return [PALETTE[chosen[order[i] % n]] for i in range(args.objects)]
 
 
 def build_scene(args):
     rng = np.random.RandomState(args.seed)
+    shared = assign_colours(args)
     w, h = args.width, args.height
     r = args.radius
 
@@ -55,7 +76,7 @@ def build_scene(args):
             "id": i,
             "pos": pos,
             "vel": vel,
-            "color": object_color(i, args),
+            "color": shared[i] if shared else object_color(i, args),
             "radius": r,
             # One object may be occluded for a window of frames (tests recovery).
             "occluded_from": (args.frames // 3 if (args.occlude and i == 0) else -1),
@@ -178,10 +199,15 @@ def main():
     ap.add_argument("--tags", action="store_true",
                     help="M19: draw a short code on each object, legible only at native resolution")
     ap.add_argument("--tag-size", type=int, default=20, help="font size of the --tags codes (px)")
+    ap.add_argument("--colours", type=int, default=0,
+                    help="H7 baselines: draw every disk's colour from only N palette colours (1 = all one colour, "
+                         "so only continuity carries identity; codes stay distinct); 0 = distinct colours (default)")
     ap.add_argument("--late", type=int, default=0, help="M19: the last N objects arrive during the video")
     args = ap.parse_args()
 
-    if args.tags and args.objects > len(PALETTE):
+    if args.colours < 0 or args.colours > len(PALETTE):
+        ap.error("--colours must be 0..%d" % len(PALETTE))
+    if args.tags and not args.colours and args.objects > len(PALETTE):
         ap.error("--tags needs distinct colours: at most %d objects" % len(PALETTE))
 
     if args.target is not None and not (0 <= args.target < args.objects):
