@@ -39,6 +39,7 @@ cv::Mat TopDownWeights::top_down_map(const cv::Mat& bottom_up, const std::vector
   cv::Mat excitation = cv::Mat::zeros(bottom_up.size(), CV_32F);
   cv::Mat inhibition = cv::Mat::zeros(bottom_up.size(), CV_32F);
   bool any = false;
+  double excitation_weight = 0.0; // sum of the w_i > 1, the fixed-scale divisor
 
   for (const auto& feature : features)
   {
@@ -69,6 +70,7 @@ cv::Mat TopDownWeights::top_down_map(const cv::Mat& bottom_up, const std::vector
     if (w > 1.0f)
     {
       excitation += w * data;
+      excitation_weight += w;
     }
     else
     {
@@ -80,6 +82,18 @@ cv::Mat TopDownWeights::top_down_map(const cv::Mat& bottom_up, const std::vector
   if (!any)
   {
     return cv::Mat();
+  }
+  if (config_.fixed_scale)
+  {
+    // No stretching: a frame in which nothing responds stays at 0.
+    if (excitation_weight <= 0.0)
+    {
+      return cv::Mat::zeros(bottom_up.size(), CV_32F);
+    }
+    cv::Mat scaled = (excitation - inhibition) / excitation_weight;
+    cv::min(scaled, 1.0, scaled);
+    cv::max(scaled, 0.0, scaled);
+    return scaled;
   }
   return unit_normalize(excitation - inhibition);
 }
@@ -97,7 +111,8 @@ cv::Mat TopDownWeights::apply(const cv::Mat& bottom_up, const std::vector<core::
   }
   const float t = std::min(1.0f, std::max(0.0f, config_.factor));
   cv::Mat mixed = (1.0f - t) * bottom_up + t * top_down;
-  return unit_normalize(mixed);
+  // Both terms are on [0, 1] in fixed-scale mode, so the convex mix is too.
+  return config_.fixed_scale ? mixed : unit_normalize(mixed);
 }
 
 std::map<std::string, float> learn_top_down_weights(const std::vector<core::FeatureMap>& features,

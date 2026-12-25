@@ -115,10 +115,20 @@ EccentricityFeature::Result EccentricityFeature::evaluate(const cv::Mat& gray_8u
   const int w = gray_8u.cols;
   const int h = gray_8u.rows;
 
-  cv::Mat gray = gray_8u;
-  if (config_.equalize)
+  // Equalisation stretches whatever grey range the image has to 0..255. On an
+  // image with next to no contrast (a blank frame with sensor noise of a grey
+  // level or two) that turns the noise into full-contrast texture, which the
+  // segmentation then happily segments; min_equalize_range declines to do that.
+  double lowest = 0.0, highest = 0.0;
+  cv::minMaxLoc(gray_8u, &lowest, &highest);
+  cv::Mat gray;
+  if (config_.equalize && highest - lowest >= config_.min_equalize_range)
   {
-    cv::equalizeHist(gray_8u, gray);
+    cv::equalizeHist(gray_8u, gray); // into its own buffer: the caller's image stays as it was
+  }
+  else
+  {
+    gray = gray_8u;
   }
 
   Result result;

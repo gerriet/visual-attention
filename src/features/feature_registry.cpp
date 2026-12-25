@@ -185,7 +185,8 @@ void register_builtin_features()
                      params,
                      {"edge_threshold", "min_area", "max_area", "variance_threshold", "merge_mean_difference",
                       "merge_iterations", "connectivity", "equalize", "saliency_offset", "min_oriented",
-                      "compute_at_scale", "max_working_size", "exclusivity", "exclusivity_mode"},
+                      "compute_at_scale", "max_working_size", "exclusivity", "exclusivity_mode",
+                      "min_equalize_range"},
                      "features.eccentricity.params");
                  EccentricityFeature::Config config;
                  // Full resolution up to max_working_size, scaled down to it above
@@ -198,6 +199,7 @@ void register_builtin_features()
                  read_param(params, "merge_iterations", config.merge_iterations);
                  read_param(params, "connectivity", config.connectivity);
                  read_param(params, "equalize", config.equalize);
+                 read_param(params, "min_equalize_range", config.min_equalize_range);
                  read_param(params, "saliency_offset", config.saliency_offset);
                  read_param(params, "min_oriented", config.min_oriented);
                  read_param(params, "compute_at_scale", config.compute_at_scale);

@@ -1,5 +1,6 @@
 #include "attention/system/attention_system.h"
 #include "attention/config/yaml_reader.h"
+#include "attention/fusion/fusion_strategy.h"
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
 #include <limits>
@@ -86,12 +87,24 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
   read_param(files, "gate_growth", store.gate_growth);
 }
 
+namespace
+{
+// The history channels follow the pipeline's fusion convention: with a
+// fixed-scale fusion they clamp instead of min-max renormalising.
+fusion::PriorityConfig priority_for(const pipeline::PipelineConfig& pipeline)
+{
+  fusion::PriorityConfig priority = pipeline.priority;
+  priority.fixed_scale = fusion::keeps_feature_scale(pipeline.fusion);
+  return priority;
+}
+} // namespace
+
 AttentionSystem::AttentionSystem(const Config& config)
   : config_(config),
     pipeline_(config.pipeline),
     object_store_(config.object_store),
     behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params)),
-    history_(config.pipeline.priority)
+    history_(priority_for(config.pipeline))
 {
   for (const auto& name : config_.processors)
   {

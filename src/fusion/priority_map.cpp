@@ -27,6 +27,15 @@ cv::Mat normalized(const cv::Mat& map)
   return out;
 }
 
+// Fixed-scale combination: no rescaling, just the [0, 1] range the maps live on.
+cv::Mat clamped(const cv::Mat& map)
+{
+  cv::Mat out;
+  cv::min(map, 1.0, out);
+  cv::max(out, 0.0, out);
+  return out;
+}
+
 void splat_gaussian(cv::Mat& map, const cv::Point& at, float radius, float strength)
 {
   const int r = static_cast<int>(radius * 3.0f);
@@ -133,7 +142,10 @@ cv::Mat TopDownChannel::relevance(const cv::Size& size, const cv::Mat& frame_bgr
   {
     cv::Mat resized;
     cv::resize(file_map_, resized, size, 0, 0, cv::INTER_LINEAR);
-    channel = channel.empty() ? resized : cv::Mat(normalized(channel + resized));
+    // Both are [0, 1] similarities; fixed scale averages them (still [0, 1]).
+    channel = channel.empty() ? resized
+              : config_.fixed_scale ? cv::Mat(0.5 * (channel + resized))
+                                    : cv::Mat(normalized(channel + resized));
   }
   if (!channel.empty() && channel.size() != size)
   {
@@ -153,7 +165,8 @@ cv::Mat TopDownChannel::apply(const cv::Mat& bottom_up, const cv::Mat& frame_bgr
   {
     return bottom_up;
   }
-  return normalized(bottom_up + config_.top_down_weight * channel);
+  const cv::Mat sum = bottom_up + config_.top_down_weight * channel;
+  return config_.fixed_scale ? clamped(sum) : normalized(sum);
 }
 
 HistoryChannels::HistoryChannels(const PriorityConfig& config) : config_(config) {}
@@ -222,7 +235,7 @@ cv::Mat HistoryChannels::apply(const cv::Mat& saliency, const std::vector<system
   {
     priority += config_.location_history_weight * location_;
   }
-  return normalized(priority);
+  return config_.fixed_scale ? clamped(priority) : normalized(priority);
 }
 
 } // namespace fusion
