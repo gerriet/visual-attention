@@ -2,6 +2,7 @@
 #include "attention/config/yaml_reader.h"
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -90,13 +91,27 @@ AttentionSystem::AttentionSystem(const Config& config)
   : config_(config),
     pipeline_(config.pipeline),
     object_store_(config.object_store),
-    behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params)),
+    behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params, config.random_seed)),
     history_(config.pipeline.priority)
 {
   for (const auto& name : config_.processors)
   {
     processors_.push_back(create_processor(name));
   }
+  if (config_.process_stride < 1)
+  {
+    throw std::runtime_error("process_stride must be >= 1");
+  }
+  if (config_.controller == Controller::None && config_.processor_cadence != ProcessorCadence::FullFrame)
+  {
+    throw std::runtime_error("controller 'none' is the detector-only baseline: use --process-cadence full-frame");
+  }
+  if (config_.controller != Controller::Attention && config_.processor_cadence == ProcessorCadence::FullFrame &&
+      config_.controller != Controller::None)
+  {
+    throw std::runtime_error("--process-cadence full-frame only combines with controller 'attention' or 'none'");
+  }
+  window_rng_.seed(config_.random_seed);
   if (config_.cluster_source == Config::ClusterSource::Field)
   {
     const pipeline::PipelineConfig& p = config_.pipeline;
@@ -475,6 +490,17 @@ void AttentionSystem::compensate_camera()
   previous_gray_ = small;
 }
 
+void AttentionSystem::fire_processors(const ObjectFile& object, const cv::Mat& image, const cv::Rect& box)
+{
+  const cv::Mat roi = box.area() > 0 ? image(box) : cv::Mat();
+  for (const auto& processor : processors_)
+  {
+    Annotation annotation = run_processor(*processor, object, roi, box.tl(), frame_index_);
+    annotation.roi = box; // the ROI sizes of one arm parameterise the random-window control of another
+    record_annotation(annotation);
+  }
+}
+
 void AttentionSystem::run_processors()
 {
   if (processors_.empty())
@@ -488,18 +514,20 @@ void AttentionSystem::run_processors()
     return;
   }
 
-  // The FullFrame baseline: every processor over the entire frame, every
-  // frame — what recognition costs without attention gating (H2's comparison
-  // arm; annotations carry object_label -1).
+  // The FullFrame baseline: every processor over the entire frame — what
+  // recognition costs without attention gating (H2's comparison arm;
+  // annotations carry object_label -1). process_stride thins it to every k-th
+  // frame: the temporal-subsampling control.
   if (config_.processor_cadence == ProcessorCadence::FullFrame)
   {
+    if (frame_index_ % config_.process_stride != 0)
+    {
+      return;
+    }
     ObjectFile whole_frame;
     whole_frame.label = -1;
     whole_frame.bbox = cv::Rect(0, 0, image.cols, image.rows);
-    for (const auto& processor : processors_)
-    {
-      record_annotation(run_processor(*processor, whole_frame, image, cv::Point(0, 0), frame_index_));
-    }
+    fire_processors(whole_frame, image, whole_frame.bbox);
     return;
   }
 
@@ -536,11 +564,138 @@ void AttentionSystem::run_processors()
   box += cv::Point(-mx, -my);
   box += cv::Size(2 * mx, 2 * my);
   box &= cv::Rect(0, 0, image.cols, image.rows);
-  const cv::Mat roi = box.area() > 0 ? image(box) : cv::Mat();
+  fire_processors(*focus, image, box);
+}
 
-  for (const auto& processor : processors_)
+std::vector<cv::Rect> AttentionSystem::mog2_rois(const cv::Mat& image)
+{
+  // The standard fixed-camera gate: background model -> foreground mask ->
+  // open (speckle) / close (fragments of one body) -> connected components.
+  // Works at a reduced width, as deployments do, because MOG2 on full-size
+  // frames would otherwise dominate the cost it is meant to save.
+  if (mog2_.empty())
   {
-    record_annotation(run_processor(*processor, *focus, roi, box.tl(), frame_index_));
+    mog2_ = cv::createBackgroundSubtractorMOG2(500, 16.0, true);
+  }
+  const double scale = std::min(1.0, static_cast<double>(config_.mog2_width) / image.cols);
+  cv::Mat small;
+  if (scale < 1.0)
+  {
+    cv::resize(image, small, cv::Size(), scale, scale, cv::INTER_AREA);
+  }
+  else
+  {
+    small = image;
+  }
+  cv::Mat fg;
+  mog2_->apply(small, fg);
+  cv::threshold(fg, fg, 200, 255, cv::THRESH_BINARY); // 127 marks shadow: not foreground
+  cv::morphologyEx(fg, fg, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3)));
+  cv::morphologyEx(fg, fg, cv::MORPH_CLOSE, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7)));
+
+  // The same min-size policy as the attention arm (min_cluster_size native px).
+  const int min_area = std::max(4, static_cast<int>(config_.min_cluster_size * scale * scale));
+  cv::Mat labels, stats, centroids;
+  const int n = cv::connectedComponentsWithStats(fg, labels, stats, centroids, 8, CV_32S);
+  std::vector<std::pair<int, cv::Rect>> components;
+  for (int i = 1; i < n; ++i)
+  {
+    const int area = stats.at<int>(i, cv::CC_STAT_AREA);
+    if (area < min_area)
+    {
+      continue;
+    }
+    const cv::Rect small_box(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
+                             stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
+    components.emplace_back(area, small_box);
+  }
+  std::stable_sort(components.begin(), components.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  if (static_cast<int>(components.size()) > config_.mog2_max_rois)
+  {
+    components.resize(config_.mog2_max_rois);
+  }
+  std::vector<cv::Rect> rois;
+  for (const auto& component : components)
+  {
+    cv::Rect box(static_cast<int>(component.second.x / scale), static_cast<int>(component.second.y / scale),
+                 static_cast<int>(component.second.width / scale), static_cast<int>(component.second.height / scale));
+    const int mx = static_cast<int>(box.width * config_.roi_margin); // same margin policy as the attention arm
+    const int my = static_cast<int>(box.height * config_.roi_margin);
+    box += cv::Point(-mx, -my);
+    box += cv::Size(2 * mx, 2 * my);
+    box &= cv::Rect(0, 0, image.cols, image.rows);
+    if (box.area() > 0)
+    {
+      rois.push_back(box);
+    }
+  }
+  return rois;
+}
+
+std::vector<cv::Rect> AttentionSystem::window_rois(const cv::Mat& image)
+{
+  std::vector<cv::Rect> rois;
+  for (const auto& w : config_.window_schedule)
+  {
+    if (w.frame != frame_index_)
+    {
+      continue;
+    }
+    const int width = std::min(w.width, image.cols);
+    const int height = std::min(w.height, image.rows);
+    std::uniform_int_distribution<int> px(0, image.cols - width);
+    std::uniform_int_distribution<int> py(0, image.rows - height);
+    const int x = px(window_rng_); // sequenced: argument evaluation order is unspecified
+    const int y = py(window_rng_);
+    rois.emplace_back(x, y, width, height);
+  }
+  return rois;
+}
+
+void AttentionSystem::process_stream_baseline(pipeline::FrameSource& source, const FocusCallback& on_frame)
+{
+  using Clock = std::chrono::steady_clock;
+  mog2_.release();
+  window_rng_.seed(config_.random_seed);
+  core::Frame frame;
+  while (source.next(frame))
+  {
+    const cv::Mat& image = frame.image;
+    ++cost_.frames;
+    cost_.frame_pixels += static_cast<long long>(image.total());
+    std::vector<cv::Rect> rois;
+    const auto t0 = Clock::now();
+    switch (config_.controller)
+    {
+      case Controller::None:
+        if (frame_index_ % config_.process_stride == 0)
+        {
+          rois.emplace_back(0, 0, image.cols, image.rows);
+        }
+        break;
+      case Controller::Mog2:
+        rois = mog2_rois(image);
+        break;
+      case Controller::RandomWindow:
+        rois = window_rois(image);
+        break;
+      case Controller::Attention:
+        break;
+    }
+    cost_.controller_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+
+    ObjectFile none;
+    none.label = -1;
+    for (const auto& box : rois)
+    {
+      none.bbox = box;
+      fire_processors(none, image, box);
+    }
+    if (on_frame)
+    {
+      on_frame(*this);
+    }
+    ++frame_index_;
   }
 }
 
@@ -565,6 +720,9 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
   stats.calls += 1;
   stats.pixels += annotation.pixels;
   stats.ms += annotation.ms;
+  cost_.detector_calls += 1;
+  cost_.detector_pixels += annotation.pixels;
+  cost_.detector_ms += annotation.ms;
 }
 
 void AttentionSystem::reset_stage2()
@@ -576,6 +734,7 @@ void AttentionSystem::reset_stage2()
   frame_index_ = 0;
   annotations_.clear();
   processor_stats_.clear();
+  cost_ = RunCost{};
   last_processed_label_ = -1;
   frames_since_processed_ = 0;
   history_.reset();
@@ -598,16 +757,56 @@ void AttentionSystem::process_frame(const cv::Mat& image, const std::string& sou
   ++frame_index_;
 }
 
+namespace
+{
+// Times the gap between a frame being handed over and the pipeline callback:
+// that gap is stage 1 (features -> fusion -> saliency), which the decode time
+// of the source itself must not be charged to.
+class TimedSource : public pipeline::FrameSource
+{
+ public:
+  explicit TimedSource(pipeline::FrameSource& inner) : inner_(inner) {}
+  bool next(core::Frame& frame) override
+  {
+    const bool ok = inner_.next(frame);
+    returned_ = std::chrono::steady_clock::now();
+    return ok;
+  }
+  std::chrono::steady_clock::time_point returned() const { return returned_; }
+
+ private:
+  pipeline::FrameSource& inner_;
+  std::chrono::steady_clock::time_point returned_;
+};
+} // namespace
+
 void AttentionSystem::process_stream(pipeline::FrameSource& source, const FocusCallback& on_frame)
 {
   // pipeline_.process_stream resets the pipeline RunState itself; reset only
   // the second-stage state here.
   reset_stage2();
 
-  pipeline_.process_stream(source,
+  if (config_.controller != Controller::Attention)
+  {
+    process_stream_baseline(source, on_frame);
+    return;
+  }
+
+  using Clock = std::chrono::steady_clock;
+  TimedSource timed(source);
+  pipeline_.process_stream(timed,
                            [&](pipeline::AttentionPipeline& /*p*/)
                            {
+                             const auto t_stage1_done = Clock::now();
+                             const double detector_before = cost_.detector_ms;
                              process_second_stage();
+                             const auto t_stage2_done = Clock::now();
+                             const double stage1 = std::chrono::duration<double, std::milli>(t_stage1_done - timed.returned()).count();
+                             const double stage2 = std::chrono::duration<double, std::milli>(t_stage2_done - t_stage1_done).count();
+                             // The processors run inside the second stage but are the detector's cost, not the controller's.
+                             cost_.controller_ms += stage1 + std::max(0.0, stage2 - (cost_.detector_ms - detector_before));
+                             ++cost_.frames;
+                             cost_.frame_pixels += static_cast<long long>(pipeline_.get_frame().image.total());
                              if (on_frame)
                              {
                                on_frame(*this);

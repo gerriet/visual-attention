@@ -158,6 +158,11 @@ struct AttendOptions
   std::vector<std::string> processors;   // recognition processors on attended ROIs (M13)
   std::string process_cadence = "dwell"; // dwell | frame | full-frame
   float roi_margin = -1.0f;              // <0 = keep the config default
+  std::string controller = "attention";  // attention | none | mog2 | random-window (H2 controls)
+  int process_stride = 1;                // full-frame detector on every k-th frame
+  unsigned seed = 0;                     // random behavior / random-window generator
+  std::string window_schedule;           // CSV frame,w,h for --controller random-window
+  int mog2_max_rois = 8;
   int max_frames = 0;                    // 0 = whole stream
   bool save_frames = true;               // per-frame objects.png (off for sweeps)
   std::string right_dir;                 // stereo: the right images of the pair sequence
@@ -180,6 +185,56 @@ attention::system::AttentionSystem::ProcessorCadence parse_cadence(const std::st
     return Cadence::FullFrame;
   }
   throw std::runtime_error("Unknown --process-cadence '" + name + "' (expected: dwell, frame, full-frame)");
+}
+
+// frame,width,height per line: the ROI schedule the random-window control replays.
+std::vector<attention::system::AttentionSystem::ScheduledWindow> read_window_schedule(const std::string& path)
+{
+  std::ifstream in(path);
+  if (!in)
+  {
+    throw std::runtime_error("--window-schedule: cannot read " + path);
+  }
+  std::vector<attention::system::AttentionSystem::ScheduledWindow> schedule;
+  std::string line;
+  while (std::getline(in, line))
+  {
+    if (line.empty() || line[0] == '#')
+    {
+      continue;
+    }
+    attention::system::AttentionSystem::ScheduledWindow w;
+    char c1 = 0, c2 = 0;
+    std::istringstream row(line);
+    if (!(row >> w.frame >> c1 >> w.width >> c2 >> w.height) || c1 != ',' || c2 != ',')
+    {
+      throw std::runtime_error("--window-schedule: expected 'frame,width,height', got '" + line + "'");
+    }
+    schedule.push_back(w);
+  }
+  return schedule;
+}
+
+attention::system::AttentionSystem::Controller parse_controller(const std::string& name)
+{
+  using Controller = attention::system::AttentionSystem::Controller;
+  if (name == "attention")
+  {
+    return Controller::Attention;
+  }
+  if (name == "none")
+  {
+    return Controller::None;
+  }
+  if (name == "mog2")
+  {
+    return Controller::Mog2;
+  }
+  if (name == "random-window")
+  {
+    return Controller::RandomWindow;
+  }
+  throw std::runtime_error("Unknown --controller '" + name + "' (expected: attention, none, mog2, random-window)");
 }
 
 // Run the AttentionSystem (second stage + behavior) over a temporal sequence
@@ -215,6 +270,18 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   if (opt.roi_margin >= 0.0f)
   {
     cfg.roi_margin = opt.roi_margin;
+  }
+  cfg.controller = parse_controller(opt.controller);
+  cfg.process_stride = opt.process_stride;
+  cfg.random_seed = opt.seed;
+  cfg.mog2_max_rois = opt.mog2_max_rois;
+  if (cfg.controller == attention::system::AttentionSystem::Controller::RandomWindow)
+  {
+    if (opt.window_schedule.empty())
+    {
+      throw std::runtime_error("--controller random-window needs --window-schedule <csv>");
+    }
+    cfg.window_schedule = read_window_schedule(opt.window_schedule);
   }
   attention::system::AttentionSystem sys(cfg);
 
@@ -629,6 +696,12 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "                       window, default), frame (every focused frame), full-frame (ungated" << std::endl;
   out << "                       whole-frame baseline for the gated-recognition comparison)" << std::endl;
   out << "  --roi-margin <f>     Expand the focus bbox per side before recognition (default: 0.25)" << std::endl;
+  out << "  --controller <c>     Where recognition runs under --attend (H2 controls): attention (default), none" << std::endl;
+  out << "                       (detector only: needs --process-cadence full-frame), mog2 (background" << std::endl;
+  out << "                       subtraction gate), random-window (needs --window-schedule frame,w,h CSV)" << std::endl;
+  out << "  --process-stride <k> Full-frame detector on every k-th frame only (temporal-subsampling control)" << std::endl;
+  out << "  --seed <n>           Seed of --behavior random and of the random-window controller" << std::endl;
+  out << "  --mog2-max-rois <n>  Largest foreground components kept per frame by --controller mog2 (default 8)" << std::endl;
   out << "  --no-save-frames     Skip per-frame objects.png in --attend (faster sweeps)" << std::endl;
   out << "  --process-size <N>   Max side of the downscaled processing frame for --live (default: 480)" << std::endl;
   out << "  --frames <N>         Stop after N frames (--attend, or --live headless with --no-display)" << std::endl;
@@ -849,6 +922,26 @@ int main(int argc, char** argv)
         else if (arg == "--roi-margin" && i + 1 < argc)
         {
           opt.roi_margin = std::stof(argv[++i]);
+        }
+        else if (arg == "--controller" && i + 1 < argc)
+        {
+          opt.controller = argv[++i];
+        }
+        else if (arg == "--process-stride" && i + 1 < argc)
+        {
+          opt.process_stride = std::stoi(argv[++i]);
+        }
+        else if (arg == "--seed" && i + 1 < argc)
+        {
+          opt.seed = static_cast<unsigned>(std::stoul(argv[++i]));
+        }
+        else if (arg == "--window-schedule" && i + 1 < argc)
+        {
+          opt.window_schedule = argv[++i];
+        }
+        else if (arg == "--mog2-max-rois" && i + 1 < argc)
+        {
+          opt.mog2_max_rois = std::stoi(argv[++i]);
         }
         else if (arg == "--frames" && i + 1 < argc)
         {

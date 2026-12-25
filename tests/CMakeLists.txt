@@ -13,7 +13,7 @@ if(NOT Catch2_FOUND)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
-add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp)
+add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_h2_controls.cpp)
 target_link_libraries(characterization_tests PRIVATE attention_core Catch2::Catch2WithMain)
 target_compile_definitions(characterization_tests PRIVATE
     ATTENTION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -124,7 +124,7 @@ set_tests_properties(normalization_peaks PROPERTIES
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     # Python entry points answer --help too (CLI contract, CLAUDE.md).
-    foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py
+    foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py eval/plot_h2_controls.py
             eval/priority_search.py eval/coco_search.py eval/plot_priority_search.py
             eval/vlm_frontend.py eval/plot_vlm_frontend.py eval/vlm_video.py eval/vlm_video_davis.py
             eval/coverage_table.py eval/dynamic_ior.py eval/check_scanpath.py

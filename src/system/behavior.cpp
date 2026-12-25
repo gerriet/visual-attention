@@ -265,9 +265,46 @@ void IorBehavior::displace(const cv::Point2f& shift)
   }
 }
 
-std::unique_ptr<Behavior> create_behavior(const std::string& name, const IorBehavior::Params& ior_params,
-                                          const Identification::Params& identification_params)
+const ObjectFile* RandomChoice::select_focus(ObjectFileStore& store, int frame)
 {
+  const auto& active = store.active_files();
+  if (active.empty())
+  {
+    current_focus_label_ = -1;
+    dwell_count_ = 0;
+    return nullptr;
+  }
+  if (current_focus_label_ >= 0 && dwell_count_ < params_.dwell_frames && store.find_active(current_focus_label_))
+  {
+    ++dwell_count_;
+    store.mark_selected(current_focus_label_, frame);
+    return store.find_active(current_focus_label_);
+  }
+  // Active files are in creation order, so the draw is a pure function of the
+  // seed and the (deterministic) segmentation.
+  std::uniform_int_distribution<size_t> pick(0, active.size() - 1);
+  current_focus_label_ = active[pick(rng_)].label;
+  dwell_count_ = 1;
+  store.mark_selected(current_focus_label_, frame);
+  return store.find_active(current_focus_label_);
+}
+
+void RandomChoice::reset()
+{
+  rng_.seed(params_.seed);
+  current_focus_label_ = -1;
+  dwell_count_ = 0;
+}
+
+std::unique_ptr<Behavior> create_behavior(const std::string& name, const IorBehavior::Params& ior_params,
+                                          const Identification::Params& identification_params, unsigned random_seed)
+{
+  if (name == "random")
+  {
+    RandomChoice::Params params;
+    params.seed = random_seed;
+    return std::make_unique<RandomChoice>(params);
+  }
   if (name == "exploration")
   {
     return std::make_unique<Exploration>();
@@ -294,7 +331,7 @@ std::unique_ptr<Behavior> create_behavior(const std::string& name, const IorBeha
   }
   throw std::runtime_error(
       "Unknown behavior '" + name +
-      "'. Available: exploration, identification, greedy, spatial-ior, spatial-ior-mc, object-ior");
+      "'. Available: exploration, identification, random, greedy, spatial-ior, spatial-ior-mc, object-ior");
 }
 
 } // namespace system

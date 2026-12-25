@@ -9,6 +9,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
+#include <opencv2/video/background_segm.hpp>
 #include <string>
 #include <vector>
 
@@ -85,8 +87,60 @@ class AttentionSystem
     double ms = 0.0;
   };
 
+  /**
+   * What decides where recognition runs (H2 controls). Attention is the
+   * system: saliency pipeline + object files + behavior. The others are
+   * baselines that must NOT pay for (or use) the attention pipeline, so their
+   * controller cost is what a deployment of that baseline would pay:
+   *   None         detector only: the whole frame every process_stride-th frame
+   *                (needs ProcessorCadence::FullFrame); controller cost zero.
+   *   Mog2         cv::BackgroundSubtractorMOG2 + open/close + connected
+   *                components -> ROIs (the standard fixed-camera gate).
+   *   RandomWindow replays a schedule of (frame, w, h) windows at uniformly
+   *                random positions — the chance floor at matched pixels.
+   */
+  enum class Controller
+  {
+    Attention,
+    None,
+    Mog2,
+    RandomWindow
+  };
+
+  struct ScheduledWindow
+  {
+    int frame = 0;
+    int width = 0;
+    int height = 0;
+  };
+
+  // What the arm cost, split so arms compare on total ms: detector = the
+  // processors (recognition); controller = everything else the arm needs to
+  // decide where to run them (stage 1 + stage 2 for Attention, MOG2 for Mog2,
+  // nothing for None). Frame decode and per-frame callbacks are excluded.
+  struct RunCost
+  {
+    long long frames = 0;
+    long long frame_pixels = 0;    // sum of frame areas: the full-frame-every-frame budget
+    long long detector_pixels = 0; // pixels the processors actually scanned
+    long long detector_calls = 0;
+    double detector_ms = 0.0;
+    double controller_ms = 0.0;
+    double total_ms() const { return detector_ms + controller_ms; }
+  };
+
   struct Config
   {
+    Controller controller = Controller::Attention;
+    // Controller::None / FullFrame cadence: run the detector on frames whose
+    // index is a multiple of this (1 = every frame, ceil(N/k) runs in total).
+    int process_stride = 1;
+    // Seed of the "random" behavior and of Controller::RandomWindow; the
+    // generators restart from it on every run.
+    unsigned random_seed = 0;
+    std::vector<ScheduledWindow> window_schedule; // Controller::RandomWindow
+    int mog2_width = 320;                         // MOG2 works at this width (never upscaled)
+    int mog2_max_rois = 8;                        // largest components kept per frame
     pipeline::PipelineConfig pipeline;
     ObjectFileStore::Config object_store;
     std::string behavior = "exploration";
@@ -233,6 +287,7 @@ class AttentionSystem
   // RunState::field_activity.
   const cv::Mat& field_activity() const { return field_activity_; }
   const Config& config() const { return config_; }
+  const RunCost& cost() const { return cost_; }
 
   // Segment a fused saliency (priority) map into candidate object clusters —
   // what the second stage does every frame, against the current pipeline
@@ -262,6 +317,13 @@ class AttentionSystem
   // Run the configured processors for this frame, honoring the cadence:
   // gated on the focus ROI, or over the whole frame (FullFrame baseline).
   void run_processors();
+  // One processor firing on `box` of `image` (the whole-frame object file when
+  // focus is null): runs, stamps the ROI, records.
+  void fire_processors(const ObjectFile& object, const cv::Mat& image, const cv::Rect& box);
+  // Controller != Attention: the detector-only loop (no saliency pipeline).
+  void process_stream_baseline(pipeline::FrameSource& source, const FocusCallback& on_frame);
+  std::vector<cv::Rect> mog2_rois(const cv::Mat& image);
+  std::vector<cv::Rect> window_rois(const cv::Mat& image);
 
   // Reset the second-stage state only (object files, behavior, scanpath).
   void reset_stage2();
@@ -282,6 +344,9 @@ class AttentionSystem
   bool has_focus_ = false;
   int frame_index_ = 0;
 
+  RunCost cost_;
+  cv::Ptr<cv::BackgroundSubtractorMOG2> mog2_;
+  std::mt19937 window_rng_;
   std::vector<Annotation> annotations_;
   std::map<std::string, ProcessorStats> processor_stats_;
   int last_processed_label_ = -1;  // PerDwell: the focus label last processed

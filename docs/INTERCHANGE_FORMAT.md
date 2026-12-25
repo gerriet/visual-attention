@@ -142,7 +142,10 @@ three optional additions appear; consumers that don't know them ignore them:
       "detections": [ {"box": [x, y, w, h], "confidence": 0.71, "label": "person"} ] }
   ],
   "processing": { "processors": [
-    { "name": "hog-person", "calls": 29, "pixels": 1445019, "ms": 84.8 } ] }
+    { "name": "hog-person", "calls": 29, "pixels": 1445019, "ms": 84.8 } ],
+    "controller": "attention", "frames": 300, "frame_pixels": 132710400,
+    "detector_calls": 29, "detector_pixels": 1445019, "detector_ms": 84.8,
+    "controller_ms": 41230.5, "total_ms": 41315.3 }
 ```
 
 - **`objects[].labels`** is the object file's accumulated label memory: the
@@ -156,4 +159,14 @@ three optional additions appear; consumers that don't know them ignore them:
   gated and full-frame detections compare directly.
 - **`processing`** totals the compute per processor — the cost side of the H2
   accuracy-vs-compute curves (`pixels` is the hardware-independent measure,
-  `ms` the wall-clock).
+  `ms` the wall-clock). Since the H2 controls (docs/H2_CONTROLS_REDONE.md) the
+  block also carries an honest cost split, additive and always present when
+  processors were configured: `detector_*` is what the processors cost;
+  `controller_ms` is everything else the arm needed to decide where to run
+  them (saliency pipeline + second stage for `controller: "attention"`; the
+  background model for `"mog2"`; nothing for `"none"` — the detector-only
+  strided full-frame arm — and `"random-window"`); `total_ms` is their sum.
+  `frames` / `frame_pixels` give the full-frame-every-frame budget. Frame
+  decode and per-frame callbacks are excluded from every arm. Each
+  annotation of a gated run also carries `roi: [x, y, w, h]`, the region
+  handed to the processor.
