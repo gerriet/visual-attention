@@ -1,6 +1,8 @@
 #include "attention/features/orientation_feature.h"
 #include <chrono>
 #include <iostream>
+#include <stdexcept>
+#include <string>
 
 namespace attention
 {
@@ -9,7 +11,17 @@ namespace features
 
 OrientationFeature::OrientationFeature() : config_() {}
 
-OrientationFeature::OrientationFeature(const Config& config) : config_(config) {}
+OrientationFeature::OrientationFeature(const Config& config) : config_(config)
+{
+  // Out of range, no channel is ever selected and the map stays empty: a typo
+  // would crash deep in extraction instead of here.
+  if (config_.num_orientations < 1 || config_.only_orientation >= config_.num_orientations)
+  {
+    throw std::invalid_argument("orientation: only_orientation " + std::to_string(config_.only_orientation) +
+                                " is out of range for num_orientations " +
+                                std::to_string(config_.num_orientations) + " (use -1 for the combined map)");
+  }
+}
 
 core::FeatureMap OrientationFeature::extract(const core::Frame& frame) const
 {

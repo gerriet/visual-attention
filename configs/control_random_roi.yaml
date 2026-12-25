@@ -1,5 +1,14 @@
 # H2 control: recognition gated on RANDOM regions (docs/HYPOTHESIS_CLOSURE_PLAN.md).
 #
+# STATUS (2026-12 audit): this file does NOT yet implement that control under
+# --attend or --live. There the focus is chosen by the behavior from object
+# files and the pipeline's `selection:` is never consulted, so the random peaks
+# below are not used; scanpaths were byte-identical for seeds 0, 12345 and for
+# `selection: nms`. `attention --attend/--live --config` with this file is
+# therefore refused with an error. The file still configures the random
+# strategy correctly for the single-image, --batch and --sequence modes, where
+# the pipeline's peaks are the output.
+#
 # Track: modern (docs/adr/0005). Not a model — the floor. "Detectors restricted
 # to attended ROIs recover 51% of full-frame detections at 5.8% of the pixels"
 # is only a claim about *attention* if attending somewhere else does worse. With

@@ -40,6 +40,24 @@ void add_feature_if_absent(attention::pipeline::PipelineConfig& config, const st
   config.features.push_back(spec);
 }
 
+// A right image is only read by the stereo feature. Supplying one to a run
+// without an enabled stereo feature used to produce a monocular result under a
+// stereo name, so say it instead.
+void require_stereo_feature(const attention::pipeline::PipelineConfig& config, const std::string& mode)
+{
+  for (const auto& spec : config.features)
+  {
+    if (spec.type == "stereo" && spec.enabled)
+    {
+      return;
+    }
+  }
+  throw std::runtime_error(mode +
+                           ": a right image was given but no stereo feature is enabled in the config, so it "
+                           "would be ignored. Add a 'stereo' feature (see configs/demo_stereo.yaml) or drop the "
+                           "right image.");
+}
+
 // A mode's option loop ends here for anything it does not take: a typo, or an
 // option without its value, must not run as if it had not been written.
 [[noreturn]] void reject_argument(const std::string& mode, const std::string& arg)
@@ -182,11 +200,32 @@ attention::system::AttentionSystem::ProcessorCadence parse_cadence(const std::st
   throw std::runtime_error("Unknown --process-cadence '" + name + "' (expected: dwell, frame, full-frame)");
 }
 
+// --attend and --live select the focus from object files through a behavior;
+// the pipeline's own peak selection never feeds them (nms/ior only carry the
+// field parameters of attention_system, see configs/thesis/attend_field.yaml).
+// A `selection: random` there would run and look like a random control while
+// changing nothing, so refuse it instead of producing a mislabelled arm.
+void require_selection_takes_effect(const attention::pipeline::PipelineConfig& pipeline, const std::string& mode)
+{
+  if (pipeline.effective_selection() == "random")
+  {
+    throw std::runtime_error(mode +
+                             ": 'selection: random' cannot take effect here, the focus is chosen by the behavior "
+                             "from object files and the pipeline's peaks are not used. Use a config without it "
+                             "(see configs/control_random_roi.yaml for what it does today).");
+  }
+}
+
 // Run the AttentionSystem (second stage + behavior) over a temporal sequence
 // (image directory or video) and emit its scanpath.
 void process_attend(const std::string& path, attention::pipeline::PipelineConfig& pipeline_config,
                     const AttendOptions& opt)
 {
+  require_selection_takes_effect(pipeline_config, "--attend");
+  if (!opt.right_dir.empty())
+  {
+    require_stereo_feature(pipeline_config, "--attend --right");
+  }
   if (!opt.user_config)
   {
     add_feature_if_absent(pipeline_config, "onset", 1.0f); // motion helps track objects
@@ -327,6 +366,7 @@ std::vector<std::string> split_csv(const std::string& s)
 void process_live(const std::string& source, attention::system::LiveDemonstrator::Config cfg, bool display,
                   int max_frames, const std::string& output_dir)
 {
+  require_selection_takes_effect(cfg.system.pipeline, "--live");
   std::unique_ptr<attention::pipeline::FrameSource> src;
   if (fs::is_directory(source))
   {
@@ -1051,6 +1091,7 @@ int main(int argc, char** argv)
       {
         add_feature_if_absent(config.pipeline, "stereo", 1.5f);
       }
+      require_stereo_feature(config.pipeline, "--stereo");
 
       attention::pipeline::AttentionPipeline pipeline(config.pipeline);
       std::cout << "Loading stereo pair: " << left_path << " | " << right_path << std::endl;

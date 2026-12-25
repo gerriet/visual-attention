@@ -1,4 +1,5 @@
 #include "attention/io/scanpath_writer.h"
+#include "attention/io/json_number.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -42,10 +43,7 @@ std::string escape_json(const std::string& s)
 
 std::string format_float(float value)
 {
-  std::ostringstream oss;
-  oss.precision(6);
-  oss << value;
-  return oss.str();
+  return json_number(value);
 }
 } // namespace
 

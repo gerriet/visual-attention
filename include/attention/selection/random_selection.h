@@ -27,9 +27,10 @@ namespace selection
  * is random. Saliency is still reported at each location, so downstream code
  * that reads `Peak::value` keeps working.
  *
- * Determinism: the generator is seeded from `seed` and advanced across frames
- * of a stream, so a run is reproducible but consecutive frames are not
- * identical. Note that the sequence is *not* portable between standard
+ * Determinism: the generator is seeded from `seed` at the first frame of a
+ * stream (`RunState::frame_index == 0`, so also for every still of a batch) and
+ * advanced across its later frames: an image draws the same locations alone or
+ * after any other, and consecutive frames of a stream are not identical. Note that the sequence is *not* portable between standard
  * libraries — `std::uniform_int_distribution` is implementation-defined, the
  * same trap the world model hit (see `src/examples/world_model.cpp`). For a
  * control arm this does not matter: what must be reproducible is the

@@ -121,6 +121,30 @@ def center_path(size, n):
 
 # --- model saliency maps -----------------------------------------------------
 
+def length_matched_arms(field, saliency, humans, size, n_max, seed):
+    """The `@k` control rows. The field decides how many fixations it makes
+    (about 4 with the thesis parameters against 10 for the other arms) and both
+    metrics are sensitive to path length, so every arm is scored again at the
+    model's length k against the first k fixations of each observer. Empty when
+    k < 2 or fewer than two observers saw k fixations. Used on the fresh and the
+    --refresh-field path alike: a clean run must carry the same rows as a
+    refreshed one."""
+    k = min(len(field), n_max)
+    if k < 2:
+        return {}
+    humans_k = [h[:k] for h in humans if len(h) >= k]
+    if len(humans_k) < 2:
+        return {}
+    rng = np.random.RandomState(seed)
+    return {
+        "inter-observer@k": interobserver_ceiling(humans_k, size),
+        "thesis-field@k": score_vs_humans(field[:k], humans_k, size),
+        "thesis-wta@k": score_vs_humans(readout.wta_ior(saliency, size, n=k), humans_k, size),
+        "center@k": score_vs_humans(center_path(size, k), humans_k, size),
+        "random@k": score_vs_humans(random_path(size, k, rng), humans_k, size),
+    }
+
+
 def pipeline_map(binary, image_path, config, workdir, tag="map"):
     """Run the C++ pipeline on a still: (saliency map, the profile's own
     fixations in attention order)."""
@@ -229,23 +253,9 @@ def run_mit1003(args):
                 row = rows[stimulus.stem]
                 row["thesis-field"] = score_vs_humans(field[: args.n], humans, size)
                 row["_field_fixations"] = len(field)
-                # Length-matched control (post hoc, added when the field's own
-                # parameters cut its scanpath to ~4 fixations): the field decides
-                # how many fixations it makes, and both metrics are sensitive to
-                # path length. Score every arm at the model's length k against
-                # the first k fixations of each observer.
-                k = min(len(field), args.n)
                 for arm in [a for a in row if a.endswith("@k")]:
                     del row[arm]
-                if k >= 2:
-                    humans_k = [h[:k] for h in humans if len(h) >= k]
-                    if len(humans_k) >= 2:
-                        rng = np.random.RandomState(args.seed + n)
-                        row["inter-observer@k"] = interobserver_ceiling(humans_k, size)
-                        row["thesis-field@k"] = score_vs_humans(field[:k], humans_k, size)
-                        row["thesis-wta@k"] = score_vs_humans(readout.wta_ior(saliency, size, n=k), humans_k, size)
-                        row["center@k"] = score_vs_humans(center_path(size, k), humans_k, size)
-                        row["random@k"] = score_vs_humans(random_path(size, k, rng), humans_k, size)
+                row.update(length_matched_arms(field, saliency, humans, size, args.n, args.seed + n))
                 if (n + 1) % 100 == 0:
                     print("  refreshed %d" % (n + 1), file=sys.stderr)
             continue
@@ -262,6 +272,8 @@ def run_mit1003(args):
             extra = {name: pipeline_map(args.binary, stimulus, config, workdir, tag=name)[0]
                      for name, config in profiles.items()}
         row["thesis-field"] = score_vs_humans(field[: args.n], humans, size)
+        row["_field_fixations"] = len(field)
+        row.update(length_matched_arms(field, saliency, humans, size, args.n, args.seed + n))
         row["thesis-wta"] = score_vs_humans(readout.wta_ior(saliency, size, n=args.n), humans, size)
         row["thesis-objfile"] = score_vs_humans(objfile, humans, size)
         row["thesis-stoch-best"] = max(

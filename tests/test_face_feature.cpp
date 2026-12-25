@@ -61,6 +61,25 @@ TEST_CASE("a frame with no faces gives an all-zero map, not normalized noise", "
   CHECK(hi == 0.0);
 }
 
+TEST_CASE("extraction leaves a grayscale frame image untouched", "[face]")
+{
+  if (!cascade_available())
+  {
+    SUCCEED("no Haar cascade installed");
+    return;
+  }
+  // Frame holds the image by shared buffer and the features run on threads: an
+  // in-place histogram equalisation would corrupt every other reader's input.
+  FaceFeature feature{FaceFeature::Config{}};
+  cv::Mat image(120, 160, CV_8UC1);
+  cv::randu(image, cv::Scalar(60), cv::Scalar(120)); // narrow range: equalising changes it
+  const cv::Mat before = image.clone();
+  const attention::core::Frame frame(image);
+
+  feature.extract(frame);
+  REQUIRE(cv::norm(frame.image, before, cv::NORM_INF) == 0.0);
+}
+
 TEST_CASE("a real face produces a normalized blob with its peak on the face", "[face]")
 {
   if (!cascade_available())

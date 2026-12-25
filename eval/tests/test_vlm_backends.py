@@ -134,6 +134,22 @@ class TestParseLetter(unittest.TestCase):
         self.assertEqual(_parse_letter("B", 3), "B")
         self.assertEqual(_parse_letter(" answer: c.", 3), "C")
 
+    def test_abstentions_are_not_option_a(self):
+        # The reply used to be upper-cased, so "a" in prose became option A.
+        for reply in ("I cannot see a label, so I can't tell.",
+                      "There is no a clear target. Best guess: D",
+                      "A cat is sitting on the table.",
+                      "I am unable to determine this from the image."):
+            self.assertIsNone(_parse_letter(reply, 4), reply)
+
+    def test_explicit_forms(self):
+        self.assertEqual(_parse_letter("None of the options (B, C) fits, answer: C", 4), "C")
+        self.assertEqual(_parse_letter("The correct option is (D).", 4), "D")
+        self.assertEqual(_parse_letter("B) the red car", 4), "B")
+        self.assertEqual(_parse_letter("**C**", 4), "C")
+        self.assertEqual(_parse_letter("Answer is b", 4), "B")
+        self.assertIsNone(_parse_letter("Answer: a cat", 4))
+
     def test_no_valid_letter_abstains(self):
         self.assertIsNone(_parse_letter("ANSWER", 3))
         self.assertIsNone(_parse_letter("D", 3))

@@ -5,9 +5,11 @@
 #include "attention/features/onset_feature.h"
 #include "attention/features/stereo_feature.h"
 #include "attention/pipeline/attention_pipeline.h"
+#include "attention/pipeline/frame_source.h"
 #include "attention/selection/neural_field_3d.h"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <fstream>
 #include <opencv2/opencv.hpp>
 #include <yaml-cpp/yaml.h>
 
@@ -260,4 +262,53 @@ TEST_CASE("a motion-only profile yields an empty map on frame 0 instead of throw
   double hi = 0.0;
   cv::minMaxLoc(map, &lo, &hi);
   CHECK(hi == 0.0); // nothing has moved yet
+}
+
+TEST_CASE("directory frames are read in natural order, not lexicographic", "[frame_source]")
+{
+  const fs::path dir = fs::temp_directory_path() / "attention_natural_order";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  for (const char* name : {"frame_10.png", "frame_2.png", "frame_1.png", "frame_11.png", "frame_100.png"})
+  {
+    std::ofstream(dir / name) << "x"; // collect_image_paths looks at names only
+  }
+  std::vector<std::string> names;
+  for (const auto& path : pipeline::collect_image_paths(dir.string()))
+  {
+    names.push_back(fs::path(path).filename().string());
+  }
+  const std::vector<std::string> expected = {"frame_1.png", "frame_2.png", "frame_10.png", "frame_11.png",
+                                             "frame_100.png"};
+  CHECK(names == expected);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("zero-padded names keep their order under the natural sort", "[frame_source]")
+{
+  const fs::path dir = fs::temp_directory_path() / "attention_natural_order_padded";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  for (const char* name : {"010.png", "002.png", "001.png", "100.png"})
+  {
+    std::ofstream(dir / name) << "x";
+  }
+  std::vector<std::string> names;
+  for (const auto& path : pipeline::collect_image_paths(dir.string()))
+  {
+    names.push_back(fs::path(path).filename().string());
+  }
+  const std::vector<std::string> expected = {"001.png", "002.png", "010.png", "100.png"};
+  CHECK(names == expected);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("stereo pairs must carry the same frame number", "[frame_source][stereo]")
+{
+  CHECK_NOTHROW(pipeline::StereoImageSource({"l/000.png", "l/001.png"}, {"r/000.png", "r/001.png"}));
+  CHECK_NOTHROW(pipeline::StereoImageSource({"l/left_001.png"}, {"r/right_1.png"}));
+  // same count, but the right directory misses frame 1: pairs are shifted
+  CHECK_THROWS_AS(pipeline::StereoImageSource({"l/001.png", "l/002.png"}, {"r/002.png", "r/003.png"}),
+                  std::runtime_error);
+  CHECK_THROWS_AS(pipeline::StereoImageSource({"l/a.png"}, {"r/b.png"}), std::runtime_error);
 }

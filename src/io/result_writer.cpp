@@ -1,4 +1,5 @@
 #include "attention/io/result_writer.h"
+#include "attention/io/json_number.h"
 #include <filesystem>
 #include <fstream>
 #include <opencv2/opencv.hpp>
@@ -44,10 +45,7 @@ std::string escape_json(const std::string& s)
 
 std::string format_float(float value)
 {
-  std::ostringstream oss;
-  oss.precision(6);
-  oss << value;
-  return oss.str();
+  return json_number(value);
 }
 
 } // namespace
@@ -113,7 +111,9 @@ void ResultWriter::write(const pipeline::AttentionPipeline& pipeline, const std:
     {
       out << ", ";
     }
-    out << "\"" << escape_json(spec.type) << "\": " << format_float(spec.weight);
+    // The instance name, as in the trace and the top-down weights: keyed by type
+    // a profile with several orientation channels repeated one JSON key.
+    out << "\"" << escape_json(spec.name.empty() ? spec.type : spec.name) << "\": " << format_float(spec.weight);
     first = false;
   }
   out << "},\n";

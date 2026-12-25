@@ -245,6 +245,12 @@ const ObjectFile* IorBehavior::select_focus(ObjectFileStore& store, int frame)
     {
       entry.second *= params_.ior_decay;
     }
+    // Spent tags go, as with the spatial ones: labels are never reused, so a
+    // map that only grows (and decays to denormals) is pure cost.
+    for (auto it = object_inhib_.begin(); it != object_inhib_.end();)
+    {
+      it = it->second < 1e-3f ? object_inhib_.erase(it) : std::next(it);
+    }
   }
 
   store.mark_selected(label, frame);

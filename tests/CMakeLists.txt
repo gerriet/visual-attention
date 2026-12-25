@@ -58,6 +58,18 @@ add_test(NAME live_reads_attention_system
             --config ${CMAKE_SOURCE_DIR}/tests/configs/bad_second_stage.yaml --output ${CMAKE_BINARY_DIR}/live_bad
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(live_reads_attention_system PROPERTIES PASS_REGULAR_EXPRESSION "unknown key 'segmnt_fraction'")
+# `selection: random` is consumed by the single-image/batch/sequence paths only;
+# under --attend/--live the behavior picks the focus, so the key would be inert.
+foreach(mode attend live)
+    add_test(NAME random_selection_refused_${mode}
+        COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-display --frames 1
+                --config ${CMAKE_SOURCE_DIR}/configs/control_random_roi.yaml
+                --output ${CMAKE_BINARY_DIR}/random_refused_${mode}
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(random_selection_refused_${mode} PROPERTIES
+        PASS_REGULAR_EXPRESSION "selection: random' cannot take effect"
+        FAIL_REGULAR_EXPRESSION "Attend complete|Live complete")
+endforeach()
 foreach(mode batch sequence attend live)
     add_test(NAME unknown_flag_rejected_${mode}
         COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-such-flag)
@@ -323,6 +335,24 @@ if(Python3_Interpreter_FOUND)
                 --emit-trace ${CMAKE_BINARY_DIR}/attend_stereo/trace
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     set_tests_properties(attend_stereo_trace PROPERTIES PASS_REGULAR_EXPRESSION "Saved trace")
+
+    # A right image without a stereo feature in the config would be read and
+    # discarded; both entry points refuse instead of running monocular.
+    add_test(NAME stereo_needs_stereo_feature
+        COMMAND attention --stereo ${CMAKE_SOURCE_DIR}/data/test_images/stereo/left.png
+                ${CMAKE_SOURCE_DIR}/data/test_images/stereo/right.png
+                --config ${CMAKE_SOURCE_DIR}/configs/modern.yaml --no-display
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(stereo_needs_stereo_feature PROPERTIES
+        PASS_REGULAR_EXPRESSION "no stereo feature is enabled" FAIL_REGULAR_EXPRESSION "Peaks detected")
+    add_test(NAME attend_right_needs_stereo_feature
+        COMMAND attention --attend ${CMAKE_SOURCE_DIR}/data/test_images/stereo_seq/left
+                --right ${CMAKE_SOURCE_DIR}/data/test_images/stereo_seq/right
+                --config ${CMAKE_SOURCE_DIR}/configs/attend.yaml --no-save-frames
+                --output ${CMAKE_BINARY_DIR}/attend_right_refused
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    set_tests_properties(attend_right_needs_stereo_feature PROPERTIES
+        PASS_REGULAR_EXPRESSION "no stereo feature is enabled" FAIL_REGULAR_EXPRESSION "Attend complete")
 
     # AttentionSystem (M6): second stage + Exploration behavior over the
     # synthetic motion sequence, under the compiled-in default profile. Checked

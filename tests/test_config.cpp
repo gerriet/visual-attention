@@ -2,12 +2,15 @@
 // (feature set, weights, params, fusion/selection strategies).
 
 #include "attention/config/config_loader.h"
+#include "attention/io/json_number.h"
+#include "attention/io/result_writer.h"
 #include "attention/pipeline/attention_pipeline.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -359,4 +362,95 @@ TEST_CASE("a config without instance names behaves exactly as before", "[config]
   REQUIRE(spec != nullptr);
   CHECK(spec->weight == 2.0f);
   CHECK(spec->name.empty()); // no alias -> the extractor's own name is used
+}
+
+TEST_CASE("result JSON names each feature weight by instance, once", "[config][result]")
+{
+  // split_channels.yaml has four orientation and two colour instances; keyed by
+  // type the writer emitted repeated "orientation"/"color" keys, which JSON
+  // parsers collapse to the last weight.
+  auto config = ConfigLoader::load((source_dir() / "configs" / "split_channels.yaml").string());
+  attention::pipeline::AttentionPipeline pipeline(config.pipeline);
+  pipeline.load_image((source_dir() / "data" / "test_images" / "input.png").string());
+  pipeline.process();
+
+  const fs::path dir = fs::temp_directory_path() / "attention_result_json_instances";
+  fs::create_directories(dir);
+  const std::string json_path = (dir / "result.json").string();
+  attention::io::ResultWriter::write(pipeline, json_path);
+
+  std::ifstream in(json_path);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const size_t begin = text.find("\"feature_weights\": {");
+  REQUIRE(begin != std::string::npos);
+  const std::string block = text.substr(begin, text.find('}', begin) - begin);
+
+  auto occurrences = [&](const std::string& key)
+  {
+    size_t n = 0;
+    for (size_t at = block.find("\"" + key + "\":"); at != std::string::npos;
+         at = block.find("\"" + key + "\":", at + 1))
+    {
+      ++n;
+    }
+    return n;
+  };
+  size_t enabled = 0;
+  for (const auto& spec : config.pipeline.features)
+  {
+    if (!spec.enabled)
+    {
+      continue;
+    }
+    ++enabled;
+    CHECK(occurrences(spec.name.empty() ? spec.type : spec.name) == 1u);
+  }
+  REQUIRE(enabled > 1);
+  CHECK(occurrences("orientation") == 0u); // the combined channel is disabled in this profile
+  fs::remove_all(dir);
+}
+
+TEST_CASE("priority.location_history_radius must be positive", "[config][priority]")
+{
+  auto path = write_temp_config("priority:\n  location_history_weight: 0.5\n  location_history_radius: 0\n");
+  CHECK_THROWS_WITH(ConfigLoader::load(path.string()),
+                    Catch::Matchers::ContainsSubstring("location_history_radius must be > 0"));
+  path = write_temp_config("priority:\n  location_history_weight: 0.5\n  location_history_radius: 12\n");
+  CHECK_NOTHROW(ConfigLoader::load(path.string()));
+  std::remove(path.string().c_str());
+}
+
+TEST_CASE("orientation only_orientation outside the channel count is rejected", "[config][orientation]")
+{
+  auto path = write_temp_config(
+      "features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 4 }\n");
+  auto config = ConfigLoader::load(path.string());
+  CHECK_THROWS(attention::pipeline::AttentionPipeline(config.pipeline));
+  path = write_temp_config(
+      "features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 3 }\n");
+  config = ConfigLoader::load(path.string());
+  CHECK_NOTHROW(attention::pipeline::AttentionPipeline(config.pipeline));
+  std::remove(path.string().c_str());
+}
+
+TEST_CASE("JSON writers never emit nan or inf", "[result][json]")
+{
+  CHECK(attention::io::json_number(0.5) == "0.5");
+  CHECK(attention::io::json_number(std::nan("")) == "null");
+  CHECK(attention::io::json_number(std::numeric_limits<double>::infinity()) == "null");
+  CHECK(attention::io::json_number(-std::numeric_limits<double>::infinity()) == "null");
+
+  auto config = ConfigLoader::create_default();
+  config.pipeline.ior_strength = std::numeric_limits<float>::quiet_NaN(); // an echoed parameter
+  attention::pipeline::AttentionPipeline pipeline(config.pipeline);
+  pipeline.load_image((source_dir() / "data" / "test_images" / "input.png").string());
+  pipeline.process();
+  const fs::path dir = fs::temp_directory_path() / "attention_result_json_nan";
+  fs::create_directories(dir);
+  attention::io::ResultWriter::write(pipeline, (dir / "result.json").string());
+  std::ifstream in((dir / "result.json").string());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  CHECK(text.find("nan") == std::string::npos);
+  CHECK(text.find("\"ior_strength\": null") != std::string::npos);
+  fs::remove_all(dir);
 }
