@@ -63,11 +63,14 @@ features:
   eccentricity:
     weight: 1.0
     params:
+      max_working_size: 0    # frozen: full resolution up to 640 px, quarter above, as measured
       exclusivity: 1.1
   symmetry:
     weight: 1.0
   onset:
     weight: 1.0
+    params:
+      min_full_scale: 0    # frozen: normalize every frame to its own maximum, as measured
   color:
     enabled: false
   intensity:

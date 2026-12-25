@@ -89,6 +89,10 @@ EccentricityFeature::EccentricityFeature(const Config& config) : config_(config)
   {
     throw std::invalid_argument("EccentricityFeature: saliency_offset must be in [0, 1)");
   }
+  if (config_.max_working_size < 0)
+  {
+    throw std::invalid_argument("EccentricityFeature: max_working_size must be >= 0");
+  }
 }
 
 float EccentricityFeature::eccentricity(double mu20, double mu02, double mu11)
@@ -377,19 +381,31 @@ core::FeatureMap EccentricityFeature::extract(const core::Frame& frame, DebugCon
     throw std::runtime_error("EccentricityFeature: Grayscale pyramid not computed");
   }
 
-  // Auto scale (-1): quarter resolution for large images, full otherwise
-  // (moved verbatim from the v1 pipeline's size heuristic)
-  int requested_scale = config_.compute_at_scale;
-  if (requested_scale < 0)
+  const int long_side = std::max(frame.width(), frame.height());
+  int requested_scale = std::max(0, config_.compute_at_scale);
+  cv::Mat working;
+  if (config_.compute_at_scale < 0 && config_.max_working_size > 0)
   {
-    requested_scale = (frame.width() > 640 || frame.height() > 640) ? 2 : 0;
+    working = frame.gray_pyramid[0];
+    if (long_side > config_.max_working_size)
+    {
+      const double factor = static_cast<double>(config_.max_working_size) / long_side;
+      cv::resize(frame.gray_pyramid[0], working, cv::Size(), factor, factor, cv::INTER_AREA);
+    }
   }
-  const int scale_index = std::min(requested_scale, static_cast<int>(frame.gray_pyramid.size()) - 1);
+  else
+  {
+    if (config_.compute_at_scale < 0 && long_side > 640)
+    {
+      requested_scale = 2; // the replication profiles' switch, see max_working_size
+    }
+    working = frame.gray_pyramid[std::min(requested_scale, static_cast<int>(frame.gray_pyramid.size()) - 1)];
+  }
 
   // The pyramid holds float grey values in [0, 1]; the algorithm's thresholds
   // (Sobel histogram, max_mu = 20) are defined on 0..255.
   cv::Mat gray_8u;
-  frame.gray_pyramid[scale_index].convertTo(gray_8u, CV_8U, 255.0);
+  working.convertTo(gray_8u, CV_8U, 255.0);
 
   const Result result = evaluate(gray_8u);
 
@@ -411,7 +427,7 @@ core::FeatureMap EccentricityFeature::extract(const core::Frame& frame, DebugCon
     debug.add_annotation("initial_segments", std::to_string(result.initial_segments));
     debug.add_annotation("num_segments", std::to_string(kept));
     debug.add_annotation("growth_threshold", std::to_string(result.growth_threshold));
-    debug.add_annotation("compute_scale", std::to_string(scale_index));
+    debug.add_annotation("working_size", std::to_string(working.cols) + "x" + std::to_string(working.rows));
     debug.add_timing("total_time", std::chrono::duration<double, std::milli>(end - start).count());
     if (debug.is_level(DebugContext::Level::Basic))
     {

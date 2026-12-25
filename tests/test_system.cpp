@@ -187,6 +187,32 @@ system::Cluster coloured_at(int x, int y, const cv::Vec3f& colour)
 }
 } // namespace
 
+TEST_CASE("motion prediction: the jump across an occlusion is not one frame's velocity", "[system][objectfile]")
+{
+  // 10 px per frame, hidden for five frames, then in view again. The step over
+  // the gap spans six frames (60 px); read as one frame's motion it predicts the
+  // object 60 px ahead, outside the gate, and the identity breaks right after
+  // the revival got it right.
+  system::ObjectFileStore::Config cfg;
+  cfg.motion_prediction = true;
+  cfg.correspondence_radius = 10.0;
+  system::ObjectFileStore store(cfg);
+  for (int f = 0; f < 3; ++f)
+  {
+    store.update({cluster_at(100 + 10 * f, 100, 0.9f)}, f);
+  }
+  const int label = label_near(store, {120, 100});
+  for (int f = 3; f < 8; ++f)
+  {
+    store.update({}, f);
+  }
+  store.update({cluster_at(180, 100, 0.9f)}, 8);
+  REQUIRE(label_near(store, {180, 100}) == label); // revived where extrapolation puts it
+  CHECK(store.active_files().front().velocity().x == 10.0);
+  store.update({cluster_at(190, 100, 0.9f)}, 9);
+  CHECK(label_near(store, {190, 100}) == label);
+}
+
 TEST_CASE("persistent identity re-identifies an object after a long gap", "[system][objectfile][identity]")
 {
   // A red object is seen for three frames, then goes unobserved for 37 (past
@@ -493,6 +519,29 @@ TEST_CASE("motion-compensated spatial IOR: the tag travels with the object it wa
 
   CHECK(focus_at_frame_2("spatial-ior"));          // escaped its tag: re-fixated
   CHECK_FALSE(focus_at_frame_2("spatial-ior-mc")); // the tag kept up: attention moves on
+}
+
+TEST_CASE("motion-compensated spatial IOR: the tag's velocity is per frame, also after a gap",
+          "[system][behavior][ior]")
+{
+  // 5 px per frame, unseen for four frames, selected on reappearing. A tag that
+  // took the 25-px step over the gap for one frame's motion would leave the
+  // object behind on the next frame, and it would win again.
+  system::IorBehavior::Params params;
+  params.ior_radius = 10.0f;
+  auto behavior = system::create_behavior("spatial-ior-mc", params);
+  system::ObjectFileStore store;
+  store.update({cluster_at(20, 40, 0.9f)}, 0);
+  const int label = label_near(store, {20, 40});
+  for (int f = 1; f < 5; ++f)
+  {
+    store.update({}, f);
+  }
+  store.update({cluster_at(45, 40, 0.9f), cluster_at(150, 150, 0.5f)}, 5);
+  REQUIRE(label_near(store, {45, 40}) == label);
+  REQUIRE(behavior->select_focus(store, 5)->label == label);
+  store.update({cluster_at(50, 40, 0.9f), cluster_at(150, 150, 0.5f)}, 6);
+  CHECK(behavior->select_focus(store, 6)->label != label);
 }
 
 TEST_CASE("AttentionSystem in Feature mode keeps no object files", "[system]")

@@ -8,8 +8,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
+#include <vector>
+#include <yaml-cpp/yaml.h>
 
 namespace fs = std::filesystem;
 using attention::config::ConfigLoader;
@@ -149,6 +152,49 @@ TEST_CASE("thesis-track configs enable only components of the dissertation", "[c
   CHECK(profiles >= 3); // thesis, stereo, attend
 }
 
+TEST_CASE("thesis-track configs keep the behaviour they were measured with", "[config][thesis-track]")
+{
+  // The defaults of two dissertation components were fixed after the
+  // replication was frozen; a profile that forgets to pin the old behaviour
+  // would change silently - eccentricity only on images above 256 px, which no
+  // golden covers. The arms that must differ from thesis.yaml in one thing
+  // are held to the same.
+  std::vector<fs::path> profiles;
+  for (const char* dir : {"configs/thesis", "configs/ablation"})
+  {
+    for (const auto& entry : fs::directory_iterator(source_dir() / dir))
+    {
+      if (entry.path().extension() == ".yaml" &&
+          (std::string(dir) == "configs/thesis" || entry.path().filename().string().rfind("thesis_", 0) == 0))
+      {
+        profiles.push_back(entry.path());
+      }
+    }
+  }
+  profiles.push_back(source_dir() / "configs" / "h4_face.yaml");
+
+  const std::map<std::string, std::string> pins = {{"eccentricity", "max_working_size"}, {"onset", "min_full_scale"}};
+  int checked = 0;
+  for (const auto& path : profiles)
+  {
+    const auto config = ConfigLoader::load(path.string());
+    for (const auto& spec : config.pipeline.features)
+    {
+      const auto pin = pins.find(spec.type);
+      if (!spec.enabled || pin == pins.end())
+      {
+        continue;
+      }
+      INFO(path.string() << ": " << spec.type << "." << pin->second);
+      const YAML::Node params = YAML::Load(spec.params_yaml);
+      REQUIRE(params[pin->second]);
+      CHECK(params[pin->second].as<float>() == 0.0f);
+      ++checked;
+    }
+  }
+  CHECK(checked >= 17); // 7 + 4 in configs/thesis, 5 ablation arms, h4_face
+}
+
 TEST_CASE("every shipped config loads and constructs a pipeline", "[config]")
 {
   // Recursive: the thesis track and the ablation arms live in subdirectories
@@ -194,7 +240,7 @@ features:
     params:
       num_orientations: 8
       scales:
-        - { level: 1, min_radius: 4, max_radius: 12, threshold: 0.4 }
+        - { level: 1, min_radius: 4, max_radius: 12, clip_offset: 5 }
 )");
   auto config = ConfigLoader::load(path.string());
 
@@ -221,6 +267,44 @@ TEST_CASE("unknown feature and strategy names are rejected with clear errors", "
   attention::pipeline::PipelineConfig bad_fusion;
   bad_fusion.fusion = "psychic";
   CHECK_THROWS(attention::pipeline::AttentionPipeline(bad_fusion));
+}
+
+TEST_CASE("misspelled settings are rejected, not ignored", "[config]")
+{
+  // A typo used to keep the default without a word, at every level but
+  // attention_system:. Structural keys fail on load; a strategy's own params
+  // fail when the pipeline is built, because only its factory knows them.
+  const std::vector<std::pair<std::string, std::string>> typos = {
+      {"peeks:\n  max_count: 3\n", "peeks"},
+      {"input:\n  imagee: a.png\n", "imagee"},
+      {"pipeline:\n  fussion: max\n", "fussion"},
+      {"peaks:\n  max_cuont: 3\n", "max_cuont"},
+      {"output:\n  dispaly: false\n", "dispaly"},
+      {"priority:\n  target_colour: red\n", "target_colour"},
+      {"features:\n  intensity:\n    wieght: 0.1\n", "wieght"},
+      {"features:\n  onset:\n    params:\n      treshold: 9\n", "treshold"},
+      {"features:\n  symmetry:\n    params:\n      scales:\n        - {level: 2, min_raduis: 6}\n", "min_raduis"},
+      {"pipeline:\n  selection: neural-field\n  selection_params:\n    alhpa: 0.05\n", "alhpa"},
+      {"pipeline:\n  selection: random\n  selection_params:\n    sede: 1\n", "sede"},
+  };
+  for (const auto& typo : typos)
+  {
+    INFO(typo.first);
+    auto path = write_temp_config(typo.first);
+    CHECK_THROWS_WITH(
+        [&]
+        {
+          const auto config = ConfigLoader::load(path.string());
+          attention::pipeline::AttentionPipeline pipeline(config.pipeline);
+        }(),
+        Catch::Matchers::ContainsSubstring("unknown key '" + typo.second + "'"));
+    std::remove(path.string().c_str());
+  }
+
+  // An empty section is not a typo
+  auto path = write_temp_config("peaks:\nfeatures:\n  intensity:\n");
+  CHECK_NOTHROW(ConfigLoader::load(path.string()));
+  std::remove(path.string().c_str());
 }
 
 TEST_CASE("a feature type can be instantiated several times under its own names", "[config]")

@@ -3,7 +3,6 @@
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
 #include <limits>
-#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -12,35 +11,10 @@ namespace attention
 namespace system
 {
 
-namespace
-{
-// A config section may carry only these keys; anything else is a typo, which
-// must not pass silently (it would quietly keep the default).
-void reject_unknown_keys(const YAML::Node& node, const std::set<std::string>& known, const std::string& where)
-{
-  if (!node.IsMap())
-  {
-    throw std::runtime_error(where + ": expected a mapping");
-  }
-  for (const auto& entry : node)
-  {
-    const std::string key = entry.first.as<std::string>();
-    if (known.count(key) == 0)
-    {
-      std::string list;
-      for (const auto& k : known)
-      {
-        list += (list.empty() ? "" : ", ") + k;
-      }
-      throw std::runtime_error(where + ": unknown key '" + key + "' (known: " + list + ")");
-    }
-  }
-}
-} // namespace
-
 void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
 {
   using attention::config::read_param;
+  using attention::config::reject_unknown_keys;
   if (yaml.empty())
   {
     return;

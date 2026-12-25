@@ -39,6 +39,34 @@ add_test(NAME unknown_flag_rejected COMMAND attention --no-such-flag)
 set_tests_properties(unknown_flag_rejected PROPERTIES
     WILL_FAIL TRUE)
 
+# Every mode reads the config it is given and rejects what it does not know:
+# --batch ignored --config, --live dropped attention_system:, --sequence
+# switched onset on against the config, and stray flags passed silently.
+add_test(NAME batch_uses_config
+    COMMAND attention --batch ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq
+            --config ${CMAKE_SOURCE_DIR}/configs/modern.yaml --output ${CMAKE_BINARY_DIR}/batch_config
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(batch_uses_config PROPERTIES PASS_REGULAR_EXPRESSION "Feature 'color-munsell'")
+add_test(NAME sequence_honours_disabled_onset
+    COMMAND attention --sequence ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq
+            --config ${CMAKE_SOURCE_DIR}/tests/configs/no_onset.yaml --output ${CMAKE_BINARY_DIR}/sequence_no_onset
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(sequence_honours_disabled_onset PROPERTIES
+    PASS_REGULAR_EXPRESSION "Sequence processing complete .3 frames." FAIL_REGULAR_EXPRESSION "Feature 'onset'")
+add_test(NAME live_reads_attention_system
+    COMMAND attention --live ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-display --frames 1
+            --config ${CMAKE_SOURCE_DIR}/tests/configs/bad_second_stage.yaml --output ${CMAKE_BINARY_DIR}/live_bad
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(live_reads_attention_system PROPERTIES PASS_REGULAR_EXPRESSION "unknown key 'segmnt_fraction'")
+foreach(mode batch sequence attend live)
+    add_test(NAME unknown_flag_rejected_${mode}
+        COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-such-flag)
+    set_tests_properties(unknown_flag_rejected_${mode} PROPERTIES PASS_REGULAR_EXPRESSION "--no-such-flag")
+endforeach()
+add_test(NAME unknown_flag_rejected_image
+    COMMAND attention ${CMAKE_SOURCE_DIR}/data/test_images/inputc.png --no-display --no-such-flag)
+set_tests_properties(unknown_flag_rejected_image PROPERTIES PASS_REGULAR_EXPRESSION "--no-such-flag")
+
 # M8 live demonstrator, headless: annotated frames + object-file plugins over
 # the synthetic motion sequence ("Live complete" prints only after the loop).
 add_test(NAME live_headless_smoke

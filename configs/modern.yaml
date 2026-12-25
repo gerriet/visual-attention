@@ -17,6 +17,11 @@
 #    COCO-Search18 targets (found@10 -0.09 [-0.17, -0.01]); they stay until a
 #    measurement on both benchmarks says otherwise
 #  - the Itti-Koch intensity / orientation channels add nothing measurable.
+#
+# It has left it in one point since: eccentricity works on a copy of at most
+# 256 px; thesis.yaml keeps the full resolution up to 640 px, and a quarter of
+# it above, that it was measured with (max_working_size,
+# docs/FEATURE_ASSESSMENT.md).
 
 # Field parameters: the ones this profile was measured with (the port's
 # defaults). configs/thesis/thesis.yaml has since moved to the dissertation

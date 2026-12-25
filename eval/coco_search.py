@@ -68,6 +68,22 @@ def image_size(path, cache={}):
     return cache[path]
 
 
+def gaussian_blur(grid, sigma):
+    """Separable Gaussian in floating point. Not PIL's GaussianBlur: that works
+    on 8-bit pixels, and a sparse point spread over a wide kernel is worth less
+    than one grey level everywhere, so nearly the whole density rounds to 0."""
+    import numpy as np
+    radius = int(4 * sigma + 0.5)
+    x = np.arange(-radius, radius + 1)
+    kernel = np.exp(-0.5 * (x / sigma) ** 2)
+    kernel /= kernel.sum()
+
+    def blur_line(line):
+        return np.convolve(np.pad(line, radius), kernel, mode="valid")
+
+    return np.apply_along_axis(blur_line, 0, np.apply_along_axis(blur_line, 1, grid))
+
+
 def build_priors(records, out_dir, adapter, sigma_frac=0.08, pooled=False):
     """Per-category spatial priors from training-split target boxes, in
     normalized image-fraction coordinates, written as grayscale PNGs.
@@ -79,7 +95,7 @@ def build_priors(records, out_dir, adapter, sigma_frac=0.08, pooled=False):
     gain, the H5 COCO result is centre bias wearing a category label.
     """
     import numpy as np
-    from PIL import Image, ImageFilter
+    from PIL import Image
 
     accum = {}
     for record in records:
@@ -97,12 +113,8 @@ def build_priors(records, out_dir, adapter, sigma_frac=0.08, pooled=False):
 
     os.makedirs(out_dir, exist_ok=True)
     paths = {}
-    radius = sigma_frac * PRIOR_W
     for task, grid in accum.items():
-        img = Image.fromarray((grid / grid.max() * 255).astype("uint8") if grid.max() > 0
-                              else grid.astype("uint8"))
-        img = img.filter(ImageFilter.GaussianBlur(radius))
-        arr = np.asarray(img, dtype=np.float64)
+        arr = gaussian_blur(grid, sigma_frac * PRIOR_W)
         if arr.max() > 0:
             arr = arr / arr.max() * 255.0
         out_path = os.path.join(out_dir, task.replace(" ", "_") + ".png")

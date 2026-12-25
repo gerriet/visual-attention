@@ -184,6 +184,12 @@ if (frame_.width() > 640 || frame_.height() > 640) {
 
 **Impact:**
 
+*(Historical: this describes phase 1. Symmetry has since moved to a working image of
+at most 256 px. Eccentricity kept the switch at 640 px until 2026-12-23; it now works on
+a copy of at most 256 px too, because the switch gave different maps for the same picture
+at 640 and 644 px. Only the thesis profiles still pin it, see `max_working_size` in
+`eccentricity_feature.h`.)*
+
 The system uses **adaptive resolution** based on image size:
 
 - Images ≤640px: Full resolution (best quality)

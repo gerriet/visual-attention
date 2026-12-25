@@ -56,6 +56,7 @@ features:
   eccentricity:
     weight: 0.35
     params:
+      max_working_size: 0    # frozen: full resolution up to 640 px, quarter above, as measured
       edge_threshold: 0.78   # share of pixels counted as area (text: 0.65)
       merge_mean_difference: 20
       merge_iterations: 4

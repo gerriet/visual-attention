@@ -244,6 +244,7 @@ class IorSelection : public SelectionStrategy
 } // namespace
 
 using config::read_param;
+using config::reject_unknown_keys;
 
 std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& name, const SelectionParams& params,
                                                              const YAML::Node& strategy_params)
@@ -258,6 +259,7 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
   }
   if (name == "random")
   {
+    reject_unknown_keys(strategy_params, {"seed", "min_value", "max_attempts"}, "selection_params (random)");
     // The floor, not a model: fixations anywhere, ignoring saliency. Every
     // "attending *here* is better than attending anywhere" claim has to clear
     // it (H2's and H6's controls).
@@ -269,6 +271,11 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
   }
   if (name == "neural-field")
   {
+    reject_unknown_keys(strategy_params,
+                        {"alpha", "beta", "resting", "global_mult", "input_mult", "kernel_s", "kernel_k", "kernel_k2",
+                         "kernel_s2", "kernel_size", "max_cycles", "cycles_per_frame", "change_thresh",
+                         "field_max_size", "border_margin", "min_cluster_size", "ior_decay"},
+                        "selection_params (neural-field)");
     NeuralFieldSelection::Params nf;
     read_param(strategy_params, "alpha", nf.alpha);
     read_param(strategy_params, "beta", nf.beta);
@@ -291,6 +298,11 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
   }
   if (name == "neural-field-3d")
   {
+    reject_unknown_keys(strategy_params,
+                        {"alpha", "beta", "resting", "global_mult", "input_mult", "kernel_s", "kernel_k", "kernel_size",
+                         "plane_inhibition", "max_cycles", "change_thresh", "cycles_per_frame", "depth_layers",
+                         "field_max_size", "border_margin", "min_cluster_size", "ior_decay"},
+                        "selection_params (neural-field-3d)");
     NeuralField3DSelection::Params nf;
     read_param(strategy_params, "alpha", nf.field.alpha);
     read_param(strategy_params, "beta", nf.field.beta);
@@ -313,6 +325,10 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
   }
   if (name == "kalman-mot")
   {
+    reject_unknown_keys(strategy_params,
+                        {"min_blob_size", "max_assoc_dist", "depth_assoc_weight", "use_depth", "max_age",
+                         "process_noise", "measurement_noise", "object_ior", "ior_frames"},
+                        "selection_params (kalman-mot)");
     KalmanMotSelection::Params km;
     read_param(strategy_params, "min_blob_size", km.min_blob_size);
     read_param(strategy_params, "max_assoc_dist", km.max_assoc_dist);
@@ -327,6 +343,8 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
   }
   if (name == "normalization")
   {
+    reject_unknown_keys(strategy_params, {"exponent", "pool_size", "sigma", "smooth_factor", "ior_decay"},
+                        "selection_params (normalization)");
     NormalizationSelection::Params ns;
     read_param(strategy_params, "exponent", ns.exponent);
     read_param(strategy_params, "pool_size", ns.pool_size);
@@ -336,7 +354,7 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
     return std::make_unique<NormalizationSelection>(params, ns);
   }
   throw std::runtime_error("Unknown selection strategy '" + name +
-                           "'. Available: nms, ior, neural-field, neural-field-3d, kalman-mot, normalization");
+                           "'. Available: nms, ior, random, neural-field, neural-field-3d, kalman-mot, normalization");
 }
 
 } // namespace selection

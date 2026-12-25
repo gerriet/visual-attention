@@ -178,6 +178,20 @@ were not formed from the neural field's activity clusters. What changed:
 
 The dossier then has 25 findings: 22 replicated, 3 partially.
 
+## Defaults of frozen components may move, the profiles may not (2026-12-23)
+
+Two components the thesis profiles select had defects on the modern track: onset
+turned faint sensor noise into full salience, and eccentricity switched from full to
+quarter resolution at 640 px. Both are fixed in the component's *default*; every
+profile in `configs/thesis/` pins the behaviour it was measured with
+(`onset.min_full_scale: 0`, `eccentricity.max_working_size: 0`), and so do the arms
+that must differ from `thesis.yaml` in one thing and the configs `eval/replication.py`
+writes for the dossier. This narrows "frozen in their default
+behaviour" above to "frozen as the thesis profiles configure them": a forgotten pin is
+caught by a test (`[thesis-track]` in `tests/test_config.cpp`), a forgotten opt-in in a
+modern profile would have gone unnoticed. Output of all thesis profiles was compared
+before and after, on images above 640 px too, and is identical.
+
 ## Implemented so far
 
 - `configs/thesis/{thesis,stereo,attend}.yaml`; a test

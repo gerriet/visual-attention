@@ -65,7 +65,8 @@ did not depend on the defective feature.
   bank, hot-path `std::cerr`, blind borders.
 - Fusion still min-max-stretches maps that are not absolute (the Itti-style
   ones); no N(·).
-- `--batch` ignores `--config` and always runs the default feature set.
+- ~~`--batch` ignores `--config` and always runs the default feature set.~~ — fixed
+  2026-12-23.
 - Everything in Part 3 (tiling, better crop sources).
 
 ## Summary
@@ -383,6 +384,56 @@ Thesis profile, same 191 items: top-3 0.13 → 0.16, top-10 0.39 → **0.42**
 of the `fovea` arm 0.12 → 0.14 (uniform 0.18). The port matters for fidelity and
 for the dynamic studies (H1's off-object fixations went from a third to zero);
 on V\*Bench's small coloured targets colour contrast still carries the effect.
+
+### Eccentricity at one working size (2026-12-23): the jump at 640 px removed
+
+Eccentricity used to switch from full to *quarter* resolution when an image exceeded
+640 px, so the same picture at 640 and at 644 px gave different maps. On the modern
+track it now works on a copy of at most 256 px, symmetry's working size
+(`max_working_size`); images up to 256 px are unaffected. The thesis profiles and the
+dossier's stimuli pin the switch (`0`), and their output is identical before and after.
+A cap of 640 px was tried first. Median correlation of the maps of one picture at two
+sizes (COCO-Search18, MIT1003, V\*Bench photos; 60, for the 256-px cap 36 of them):
+
+| Sizes | with the switch | cap 640 | cap 256 |
+|---|---|---|---|
+| 640 → 644 px | 0.30 | 0.66 | 0.75 |
+| 640 → 1000 px | 0.34 | 0.72 | 0.78 |
+| 4 px apart, where nothing switches | 0.66 (600 → 604) | 0.66 (600 → 604) | 0.60 (252 → 256) |
+
+The jump is gone; what remains is the region growing, which regroups textured areas
+after *any* resampling. That instability is a property of the feature, not of the size
+rule.
+
+`configs/modern.yaml` re-measured with everything else equal: V\*Bench coverage as above
+(191 items, processed at ≤ 1024 px), COCO-Search18 as above (150 trials, 1680 px; mean
+fixations to target, lower is better; corrected category priors). Paired bootstrap; \*
+excludes zero, not corrected for the number of comparisons:
+
+| | switch (before) | cap 640 | **cap 256 (now)** | 256 − switch | 640 − switch |
+|---|---|---|---|---|---|
+| V\*Bench top-3 | 0.16 | 0.12 | **0.15** | −0.01 [−0.05, +0.03] | −0.05 [−0.09, −0.01] \* |
+| V\*Bench top-5 | 0.22 | 0.19 | **0.23** | +0.01 [−0.04, +0.05] | −0.03 [−0.07, +0.02] |
+| V\*Bench top-10 | 0.42 | 0.39 | **0.40** | −0.03 [−0.08, +0.03] | −0.04 [−0.09, +0.02] |
+| COCO, bottom-up | 7.67 | 7.57 | **7.39** | −0.29 [−0.61, +0.05] | −0.11 [−0.41, +0.21] |
+| COCO, category prior | 5.47 | 5.68 | **5.35** | −0.12 [−0.55, +0.32] | +0.21 [−0.25, +0.67] |
+
+- **Decided for 256 (Gerriet, 2026-12-23).** No benchmark separates it from the old
+  behaviour. It was chosen after seeing these numbers, so they show that nothing broke,
+  not that 256 is better than 640: the two do not differ significantly anywhere.
+- The studies on smaller images, which 256 reaches and 640 would not have:
+
+| Study | before | now |
+|---|---|---|
+| H2, vtest, `frame` cadence: recovery at share of pixels | 0.61 at 7.5% | 0.57 at 7.8% |
+| H2, vtest, `dwell` cadence | 0.43 at 3.3% | 0.50 at 3.2% |
+| H5, synthetic, frames to target: bottom-up / target colour | 14.9 / 0.5 | 14.8 / 0.5 |
+| H7, synthetic (mock, dev seeds 0–9): object-ior / space-ior | 0.98 / 0.65 | 0.98 / 0.65 |
+| H7, DAVIS (mock, 30 sequences): object-ior / space-ior | 0.96 / 0.96 | 0.96 / 0.96 |
+
+- Cost: eccentricity takes 3 ms instead of 11 at 640 px, 2 instead of 1 at 1024 px and 9–10
+  instead of 4 at 1680 px.
+- Not re-run: the VLM accuracies (H6, and H7 with Qwen) and H2's DAVIS arm.
 
 ### The dissertation system's field parameters (2026-09-21): fewer, better fixations
 

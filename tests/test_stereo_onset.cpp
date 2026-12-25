@@ -99,6 +99,44 @@ TEST_CASE("onset feature responds to appearing structure only", "[onset]")
   CHECK(at_onset > 0.1);
 }
 
+TEST_CASE("onset feature does not turn sensor noise into full salience", "[onset]")
+{
+  // A static scene under +-1 grey level of noise. Dividing by the frame's own
+  // maximum made the strongest speck a full-strength onset on every frame.
+  cv::Mat scene(120, 160, CV_16S);
+  cv::RNG rng(7);
+  rng.fill(scene, cv::RNG::UNIFORM, 60, 180);
+  cv::GaussianBlur(scene, scene, cv::Size(9, 9), 0);
+  auto noisy = [&]
+  {
+    cv::Mat noise(scene.size(), CV_16S), out;
+    rng.fill(noise, cv::RNG::UNIFORM, -1, 2);
+    cv::Mat(scene + noise).convertTo(out, CV_8U);
+    return out;
+  };
+  auto peak = [&](const cv::Mat& prev, const cv::Mat& cur, const features::OnsetFeature& onset)
+  {
+    core::Frame frame(cur);
+    frame.previous_gray = prev;
+    double max_val = 0.0;
+    cv::minMaxLoc(onset.extract(frame).data, nullptr, &max_val);
+    return max_val;
+  };
+
+  const cv::Mat before = noisy(), after = noisy();
+  CHECK(peak(before, after, features::OnsetFeature()) < 0.3);
+
+  // Something that really appears still gets the full range...
+  cv::Mat appeared = after.clone();
+  cv::circle(appeared, cv::Point(80, 60), 16, cv::Scalar(250), -1);
+  CHECK(peak(before, appeared, features::OnsetFeature()) > 0.999);
+
+  // ...and 0 restores the per-frame normalization the frozen thesis profiles pin
+  features::OnsetFeature::Config relative;
+  relative.min_full_scale = 0.0;
+  CHECK(peak(before, after, features::OnsetFeature(relative)) > 0.999);
+}
+
 TEST_CASE("onset feature is inapplicable on the first frame", "[onset]")
 {
   core::Frame frame(cv::Mat::zeros(64, 64, CV_8U)); // no previous_gray

@@ -28,6 +28,7 @@ features:
   eccentricity:
     weight: 1.0
     params:
+      max_working_size: 0    # as configs/thesis/thesis.yaml, so that the arm differs in one thing
       exclusivity: 1.1
   symmetry:
     enabled: false

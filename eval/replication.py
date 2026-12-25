@@ -77,9 +77,14 @@ CODE_PARAMETERS = {
 }
 PARAMETER_BASE = {}
 
+# As every profile in configs/thesis/ pins it: the dossier was measured with
+# eccentricity at full resolution on these stimuli, not at the modern track's
+# working size.
+FROZEN_PARAMETERS = {"eccentricity": {"max_working_size": 0}}
+
 
 def config_text(enabled, params=None):
-    merged = {name: dict(PARAMETER_BASE.get(name, {})) for name in enabled}
+    merged = {name: {**FROZEN_PARAMETERS.get(name, {}), **PARAMETER_BASE.get(name, {})} for name in enabled}
     for name, values in (params or {}).items():
         merged.setdefault(name, {}).update(values)
     params = merged

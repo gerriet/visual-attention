@@ -93,6 +93,14 @@ TEST_CASE("LiveDemonstrator annotates native frames from a downscaled analysis",
     {
       ++annotated_frames;
     }
+    // Gated: only the focus is analysed, by each processor once
+    const auto* focus = demo.system().current_focus();
+    for (const auto& annotation : demo.annotations())
+    {
+      REQUIRE(focus != nullptr);
+      CHECK(annotation.object_label == focus->label);
+    }
+    CHECK(demo.annotations().size() <= cfg.processors.size());
   }
 
   // The bright moving square becomes an object file with annotations.
