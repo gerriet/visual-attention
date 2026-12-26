@@ -422,12 +422,11 @@ TEST_CASE("priority.location_history_radius must be positive", "[config][priorit
 
 TEST_CASE("orientation only_orientation outside the channel count is rejected", "[config][orientation]")
 {
-  auto path = write_temp_config(
-      "features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 4 }\n");
+  auto path =
+      write_temp_config("features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 4 }\n");
   auto config = ConfigLoader::load(path.string());
   CHECK_THROWS(attention::pipeline::AttentionPipeline(config.pipeline));
-  path = write_temp_config(
-      "features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 3 }\n");
+  path = write_temp_config("features:\n  orientation:\n    params: { num_orientations: 4, only_orientation: 3 }\n");
   config = ConfigLoader::load(path.string());
   CHECK_NOTHROW(attention::pipeline::AttentionPipeline(config.pipeline));
   std::remove(path.string().c_str());

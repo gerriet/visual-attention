@@ -792,8 +792,7 @@ TEST_CASE("duplicate folds keep the dropped file's votes (SYS-2)", "[system][obj
   }
 }
 
-TEST_CASE("a resolved merge keeps the votes cast on the merged file (SYS-2)",
-          "[system][objectfile][thesis][labels]")
+TEST_CASE("a resolved merge keeps the votes cast on the merged file (SYS-2)", "[system][objectfile][thesis][labels]")
 {
   system::ObjectFileStore store = thesis_store();
   store.update({featured(20, 20, {0.9f, 0.1f}), featured(34, 20, {0.1f, 0.9f})}, 0);
@@ -817,8 +816,7 @@ TEST_CASE("a resolved merge keeps the votes cast on the merged file (SYS-2)",
   CHECK(file.labels.inspections == 4);
 }
 
-TEST_CASE("an unresolved merge starts from both predecessors' votes (SYS-2)",
-          "[system][objectfile][thesis][labels]")
+TEST_CASE("an unresolved merge starts from both predecessors' votes (SYS-2)", "[system][objectfile][thesis][labels]")
 {
   system::ObjectFileStore store = thesis_store();
   store.update({featured(20, 20, {0.9f, 0.1f}), featured(34, 20, {0.1f, 0.9f})}, 0);

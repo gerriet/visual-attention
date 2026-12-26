@@ -18,8 +18,8 @@ OrientationFeature::OrientationFeature(const Config& config) : config_(config)
   if (config_.num_orientations < 1 || config_.only_orientation >= config_.num_orientations)
   {
     throw std::invalid_argument("orientation: only_orientation " + std::to_string(config_.only_orientation) +
-                                " is out of range for num_orientations " +
-                                std::to_string(config_.num_orientations) + " (use -1 for the combined map)");
+                                " is out of range for num_orientations " + std::to_string(config_.num_orientations) +
+                                " (use -1 for the combined map)");
   }
 }
 

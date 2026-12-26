@@ -30,10 +30,9 @@ namespace selection
  * Determinism: the generator is seeded from `seed` at the first frame of a
  * stream (`RunState::frame_index == 0`, so also for every still of a batch) and
  * advanced across its later frames: an image draws the same locations alone or
- * after any other, and consecutive frames of a stream are not identical. Note that the sequence is *not* portable between standard
- * libraries — `std::uniform_int_distribution` is implementation-defined, the
- * same trap the world model hit (see `src/examples/world_model.cpp`). For a
- * control arm this does not matter: what must be reproducible is the
+ * after any other, and consecutive frames of a stream are not identical. Note that the sequence is *not* portable
+ * between standard libraries — `std::uniform_int_distribution` is implementation-defined, the same trap the world model
+ * hit (see `src/examples/world_model.cpp`). For a control arm this does not matter: what must be reproducible is the
  * distribution, not the exact pixels. Anything compared across platforms should
  * not use this strategy as a golden.
  */
