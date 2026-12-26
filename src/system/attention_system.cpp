@@ -2,6 +2,7 @@
 #include "attention/config/yaml_reader.h"
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -247,6 +248,38 @@ std::vector<float> AttentionSystem::feature_means(const cv::Mat& region) const
   return means;
 }
 
+std::vector<float> AttentionSystem::feature_means(const cv::Mat& region_in_box, const cv::Rect& box,
+                                                  const cv::Size& map_size) const
+{
+  // Same sums as feature_means(full-size mask): cv::mean visits the masked pixels in row-major
+  // order either way, so restricting to the box only skips pixels that contribute nothing.
+  std::vector<float> means;
+  cv::Mat full_mask;
+  for (const auto& feature : pipeline_.get_features())
+  {
+    if (feature.data.empty())
+    {
+      means.push_back(0.0f);
+      continue;
+    }
+    if (feature.data.size() == map_size)
+    {
+      means.push_back(static_cast<float>(cv::mean(feature.data(box), region_in_box)[0]));
+      continue;
+    }
+    // A feature map at another resolution: resample the mask, as the full-size path does
+    if (full_mask.empty())
+    {
+      full_mask = cv::Mat::zeros(map_size, CV_8U);
+      region_in_box.copyTo(full_mask(box));
+    }
+    cv::Mat mask;
+    cv::resize(full_mask, mask, feature.data.size(), 0, 0, cv::INTER_NEAREST);
+    means.push_back(static_cast<float>(cv::mean(feature.data, mask)[0]));
+  }
+  return means;
+}
+
 std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
 {
   std::vector<Cluster> clusters;
@@ -265,12 +298,16 @@ std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
     cluster.centroid_exact = active.centroid;
     cluster.bbox = active.bbox;
     cluster.size = active.size;
-    cluster.mean_saliency = static_cast<float>(cv::mean(saliency, active.mask)[0]);
+    // Everything below is a mean over the cluster's mask: restricted to its bounding box, the
+    // sums are the same and the work is the cluster's area instead of the frame's.
+    const cv::Rect box = active.bbox & cv::Rect(0, 0, saliency.cols, saliency.rows);
+    const cv::Mat mask_in_box = active.mask(box);
+    cluster.mean_saliency = static_cast<float>(cv::mean(saliency(box), mask_in_box)[0]);
     if (have_image)
     {
-      cluster.appearance = mean_colour(image, active.mask);
+      cluster.appearance = mean_colour(image(box), mask_in_box);
     }
-    cluster.features = feature_means(active.mask);
+    cluster.features = feature_means(mask_in_box, box, saliency.size());
     clusters.push_back(cluster);
   }
   return clusters;
@@ -331,15 +368,19 @@ std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency, const cv:
                             stats.at<int>(label, cv::CC_STAT_WIDTH), stats.at<int>(label, cv::CC_STAT_HEIGHT));
     cluster.centroid = cv::Point(static_cast<int>(centroids.at<double>(label, 0) + 0.5),
                                  static_cast<int>(centroids.at<double>(label, 1) + 0.5));
-    const cv::Mat region = (labels == label);
-    cluster.mean_saliency = static_cast<float>(cv::mean(saliency, region)[0]);
+    // Means over the component, evaluated inside its bounding box (same sums, area instead of frame)
+    const cv::Rect box = cluster.bbox;
+    const cv::Mat region_in_box = (labels(box) == label);
+    cluster.mean_saliency = static_cast<float>(cv::mean(saliency(box), region_in_box)[0]);
     if (have_image)
     {
-      cluster.appearance = mean_colour(image, region);
+      cluster.appearance = mean_colour(image(box), region_in_box);
     }
-    cluster.features = feature_means(region);
+    cluster.features = feature_means(region_in_box, box, saliency.size());
     if (proto)
     {
+      cv::Mat region = cv::Mat::zeros(saliency.size(), CV_8U); // the proto-object step wants the full-size mask
+      region_in_box.copyTo(region(box));
       for (const auto& object : proto_objects(region, image, cluster, ground))
       {
         clusters.push_back(object);
@@ -381,8 +422,19 @@ std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency, const cv:
   return clusters;
 }
 
+namespace
+{
+using SteadyClock = std::chrono::steady_clock;
+long long ns_since(SteadyClock::time_point t)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now() - t).count();
+}
+} // namespace
+
 void AttentionSystem::process_second_stage()
 {
+  stage2_timing_ = StageTimingNs();
+  const auto t_total = SteadyClock::now();
   has_focus_ = false;
   if (config_.action_mode == ActionMode::Feature)
   {
@@ -392,12 +444,19 @@ void AttentionSystem::process_second_stage()
   // M17: the map the second stage sees is the priority map — the pipeline's
   // (already top-down-adjusted) saliency plus the history/value channels.
   // With inactive channels this is the pipeline map untouched.
+  auto t_stage = SteadyClock::now();
   compensate_camera();
+  stage2_timing_.camera_ns = ns_since(t_stage);
+  t_stage = SteadyClock::now();
   const cv::Mat priority = history_.apply(pipeline_.get_saliency_map().map, object_store_.active_files());
   std::vector<Cluster> clusters =
       config_.cluster_source == Config::ClusterSource::Field ? field_clusters(priority) : segment(priority);
+  stage2_timing_.clusters_ns = ns_since(t_stage);
+  t_stage = SteadyClock::now();
   object_store_.update(clusters, frame_index_);
   object_store_.decay_values(config_.pipeline.priority.object_value_decay);
+  stage2_timing_.update_ns = ns_since(t_stage);
+  t_stage = SteadyClock::now();
 
   const ObjectFile* focus = behavior_->select_focus(object_store_, frame_index_);
   if (focus != nullptr)
@@ -414,8 +473,12 @@ void AttentionSystem::process_second_stage()
     object_store_.add_value(focus->label, config_.pipeline.priority.object_value_per_selection);
   }
   history_.decay_and_record(has_focus_ ? current_focus_.location : cv::Point(), priority.size(), has_focus_);
+  stage2_timing_.behavior_ns = ns_since(t_stage);
 
+  t_stage = SteadyClock::now();
   run_processors();
+  stage2_timing_.processors_ns = ns_since(t_stage);
+  stage2_timing_.total_ns = ns_since(t_total);
 }
 
 void AttentionSystem::compensate_camera()

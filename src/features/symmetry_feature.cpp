@@ -3,7 +3,69 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace
+{
+// Runs body(Range(i, i + 1)) for every i in [0, count) on its own thread.
+//
+// Why not cv::parallel_for_: OpenCV runs a parallel_for_ serially whenever any
+// other thread of the process is inside one (a process-wide flag meant for
+// nested loops). The pipeline extracts features on one thread each, and most
+// of them call OpenCV functions that open short parallel regions, so this
+// feature's loop over orientations lost that race in most runs and executed
+// serially: 20 ms where 4 ms was available.
+//
+// Precondition: the iterations are independent and each writes only its own
+// slot. With one OpenCV thread configured the loop stays sequential, so a
+// single-thread run is unchanged.
+//
+// An exception must not leave a worker thread (that is std::terminate), so
+// each iteration's is caught, every thread is joined, and the first one in
+// index order is rethrown on the calling thread, as parallel_for_ would.
+template <typename Body>
+void for_each_index_concurrently(int count, const Body& body)
+{
+  if (count <= 1 || cv::getNumThreads() <= 1)
+  {
+    body(cv::Range(0, count));
+    return;
+  }
+  std::vector<std::exception_ptr> errors(static_cast<size_t>(count));
+  const auto run = [&body, &errors](int i)
+  {
+    try
+    {
+      body(cv::Range(i, i + 1));
+    }
+    catch (...)
+    {
+      errors[static_cast<size_t>(i)] = std::current_exception();
+    }
+  };
+  std::vector<std::thread> workers;
+  workers.reserve(static_cast<size_t>(count - 1));
+  for (int i = 1; i < count; ++i)
+  {
+    workers.emplace_back(run, i);
+  }
+  run(0);
+  for (std::thread& worker : workers)
+  {
+    worker.join();
+  }
+  for (const std::exception_ptr& error : errors)
+  {
+    if (error)
+    {
+      std::rethrow_exception(error);
+    }
+  }
+}
+} // namespace
 
 namespace attention
 {
@@ -42,6 +104,29 @@ cv::Mat quadrature_energy(const cv::Mat& gray, const std::pair<cv::Mat, cv::Mat>
 
 } // namespace
 
+// dst(x, y) = sum over taps of weight * src(x + dx, y + dy), samples outside the
+// image counting as zero: filter2D's correlation with BORDER_CONSTANT.
+void SymmetryFeature::accumulate_taps(const cv::Mat& src, const std::vector<Tap>& taps, cv::Mat& dst)
+{
+  dst = cv::Mat::zeros(src.size(), CV_32F);
+  for (const Tap& tap : taps)
+  {
+    const int x0 = std::max(0, -tap.dx);
+    const int x1 = std::min(src.cols, src.cols - tap.dx);
+    const int y0 = std::max(0, -tap.dy);
+    const int y1 = std::min(src.rows, src.rows - tap.dy);
+    for (int y = y0; y < y1; ++y)
+    {
+      float* d = dst.ptr<float>(y);
+      const float* s = src.ptr<float>(y + tap.dy) + tap.dx;
+      for (int x = x0; x < x1; ++x)
+      {
+        d[x] += tap.weight * s[x];
+      }
+    }
+  }
+}
+
 SymmetryFeature::SymmetryFeature(const Config& config) : config_(config)
 {
   if (config_.num_orientations < 2)
@@ -52,6 +137,37 @@ SymmetryFeature::SymmetryFeature(const Config& config) : config_(config)
   {
     throw std::invalid_argument("SymmetryFeature: needs at least one scale");
   }
+  for (int o = 0; o < config_.num_orientations; ++o)
+  {
+    gabor_kernels_.push_back(gabor_pair(config_.wavelength, config_.bandwidth, o * M_PI / config_.num_orientations));
+  }
+  const float delta_alpha = 180.0f / config_.num_orientations;
+  for (const ScaleConfig& scale : config_.scales)
+  {
+    band_kernels_.emplace_back();
+    for (int radius = scale.min_radius; radius <= scale.max_radius; radius += std::max(1, scale.radius_step))
+    {
+      band_kernels_.back().emplace_back(config_.num_orientations);
+      for (int o = 0; o < config_.num_orientations; ++o)
+      {
+        BandKernel& bk = band_kernels_.back().back()[o];
+        const cv::Mat dense = box_kernel(o * delta_alpha, radius, scale.radius_step, scale.width, bk.normalization);
+        const int anchor = dense.rows / 2; // filter2D's default anchor: the kernel centre
+        for (int y = 0; y < dense.rows; ++y)
+        {
+          for (int x = 0; x < dense.cols; ++x)
+          {
+            const float w = dense.at<float>(y, x);
+            if (w != 0.0f)
+            {
+              bk.taps.push_back({x - anchor, y - anchor, w});
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Absolute scale: the energy of a full-contrast vertical step edge is 1.
   cv::Mat step = cv::Mat::zeros(64, 64, CV_32F);
   step(cv::Rect(32, 0, 32, 64)).setTo(1.0f);
@@ -65,22 +181,28 @@ std::vector<cv::Mat> SymmetryFeature::edge_energy(const cv::Mat& gray_float) con
 {
   std::vector<cv::Mat> energy(config_.num_orientations);
   const int border = std::min(config_.border_clear, std::min(gray_float.cols, gray_float.rows) / 4);
-  for (int o = 0; o < config_.num_orientations; ++o)
-  {
-    const double theta = o * M_PI / config_.num_orientations;
-    cv::Mat e = quadrature_energy(gray_float, gabor_pair(config_.wavelength, config_.bandwidth, theta));
-    e *= energy_calibration_ * config_.gabor_gain;
-    cv::min(e, 1.0f, e); // the original clips the Gabor magnitude (at 255)
-    if (border > 0)
-    {
-      // Filter responses at the image border are artefacts of the padding
-      e.rowRange(0, border).setTo(0.0f);
-      e.rowRange(e.rows - border, e.rows).setTo(0.0f);
-      e.colRange(0, border).setTo(0.0f);
-      e.colRange(e.cols - border, e.cols).setTo(0.0f);
-    }
-    energy[o] = e;
-  }
+  // The orientations are independent (each writes its own slot), so running
+  // them concurrently gives bit-identical maps. The big-kernel filters go
+  // through a DFT that OpenCV does not itself spread over threads.
+  for_each_index_concurrently(config_.num_orientations,
+                              [&](const cv::Range& range)
+                              {
+                                for (int o = range.start; o < range.end; ++o)
+                                {
+                                  cv::Mat e = quadrature_energy(gray_float, gabor_kernels_[o]);
+                                  e *= energy_calibration_ * config_.gabor_gain;
+                                  cv::min(e, 1.0f, e); // the original clips the Gabor magnitude (at 255)
+                                  if (border > 0)
+                                  {
+                                    // Filter responses at the image border are artefacts of the padding
+                                    e.rowRange(0, border).setTo(0.0f);
+                                    e.rowRange(e.rows - border, e.rows).setTo(0.0f);
+                                    e.colRange(0, border).setTo(0.0f);
+                                    e.colRange(e.cols - border, e.cols).setTo(0.0f);
+                                  }
+                                  energy[o] = e;
+                                }
+                              });
   return energy;
 }
 
@@ -121,14 +243,15 @@ cv::Mat SymmetryFeature::box_kernel(float orientation_degrees, int radius, int s
   return kernel;
 }
 
-cv::Mat SymmetryFeature::symmetry_at_scale(const std::vector<cv::Mat>& energy, const ScaleConfig& scale) const
+cv::Mat SymmetryFeature::symmetry_at_scale(const std::vector<cv::Mat>& energy, std::size_t scale_index) const
 {
+  const ScaleConfig& scale = config_.scales[scale_index];
   const cv::Size size = energy.front().size();
   const float offset = scale.clip_offset >= 0.0f ? scale.clip_offset : config_.clip_offset;
-  const float delta_alpha = 180.0f / config_.num_orientations;
 
   cv::Mat result = cv::Mat::zeros(size, CV_32F);
   int band_index = 0;
+  std::vector<cv::Mat> summed(config_.num_orientations);
   for (int radius = scale.min_radius; radius <= scale.max_radius;
        radius += std::max(1, scale.radius_step), ++band_index)
   {
@@ -137,14 +260,24 @@ cv::Mat SymmetryFeature::symmetry_at_scale(const std::vector<cv::Mat>& energy, c
     {
       break;
     }
+    const std::vector<BandKernel>& kernels = band_kernels_[scale_index][band_index];
+    // Filter the orientations concurrently, then add them in orientation order:
+    // float addition is not associative, and this keeps the sums bit-identical
+    // to the sequential loop.
+    for_each_index_concurrently(config_.num_orientations,
+                                [&](const cv::Range& range)
+                                {
+                                  for (int o = range.start; o < range.end; ++o)
+                                  {
+                                    cv::Mat filtered;
+                                    accumulate_taps(energy[o], kernels[o].taps, filtered);
+                                    summed[o] = filtered / kernels[o].normalization;
+                                  }
+                                });
     cv::Mat band = cv::Mat::zeros(size, CV_32F);
     for (int o = 0; o < config_.num_orientations; ++o)
     {
-      float normalization = 1.0f;
-      const cv::Mat kernel = box_kernel(o * delta_alpha, radius, scale.radius_step, scale.width, normalization);
-      cv::Mat summed;
-      cv::filter2D(energy[o], summed, CV_32F, kernel, cv::Point(-1, -1), 0, cv::BORDER_CONSTANT);
-      band += summed / normalization;
+      band += summed[o];
     }
     // Larger radii get a small bonus (original: + index * step), then the
     // offset that removes one-sided responses
@@ -192,7 +325,7 @@ cv::Mat SymmetryFeature::evaluate(const cv::Mat& gray) const
     {
       continue; // too small for even the first radius band
     }
-    cv::Mat at_scale = symmetry_at_scale(edge_energy(level), scale);
+    cv::Mat at_scale = symmetry_at_scale(edge_energy(level), s);
     if (at_scale.size() != combined.size())
     {
       cv::resize(at_scale, at_scale, combined.size(), 0, 0, cv::INTER_LINEAR);

@@ -24,6 +24,27 @@ namespace pipeline
 {
 
 /**
+ * Per-stage wall time of the last process() call in nanoseconds (monotonic
+ * clock). The integer-millisecond fields of PipelineTiming hide every stage
+ * under a millisecond and omit the Gabor banks, the thread spawn and the log
+ * output entirely; these cover the whole call, so `total_ns - sum of stages`
+ * is the (small) untimed remainder. Always recorded: a handful of clock reads
+ * per frame.
+ */
+struct StageTimingNs
+{
+  long long pyramid_ns = 0;  // Frame::compute_pyramids
+  long long gabor_ns = 0;    // all Gabor banks the active features need (serial, before the threads)
+  long long features_ns = 0; // wall time of the extraction block: thread spawn + slowest feature + join
+  long long fusion_ns = 0;   // fusion + learned weights + top-down channel
+  long long selection_ns = 0;
+  long long log_ns = 0;  // the per-frame console timing block
+  long long tail_ns = 0; // previous-gray bookkeeping at the end of process()
+  long long total_ns = 0;
+  std::map<std::string, long long> feature_ns; // per feature (concurrent: they overlap in wall time)
+};
+
+/**
  * Performance timing information for pipeline stages.
  */
 struct PipelineTiming
@@ -32,6 +53,7 @@ struct PipelineTiming
   long integration_ms = 0;                // Feature integration time
   long peak_detection_ms = 0;             // Peak detection time
   std::map<std::string, long> feature_ms; // Per-feature extraction time
+  StageTimingNs ns;                       // the same stages, nanosecond resolution, plus the ones ms hides
 
   long total_ms() const
   {
@@ -264,6 +286,13 @@ class AttentionPipeline
   const PipelineTiming& get_timing() const { return timing_; }
 
   /**
+   * Benchmark knob: extract the features one after the other on the calling
+   * thread instead of one task thread each. Output is identical (features do
+   * not communicate); only wall time and thread usage differ. Default false.
+   */
+  void set_serial_features(bool serial) { serial_features_ = serial; }
+
+  /**
    * Set configuration. Rebuilds extractors and strategies.
    * @param config New configuration
    * @throws std::runtime_error for unknown feature/strategy names
@@ -315,6 +344,7 @@ class AttentionPipeline
 
   // Processing state
   bool processed_ = false;
+  bool serial_features_ = false;
 
   // Performance timing
   PipelineTiming timing_;

@@ -103,15 +103,20 @@ struct Frame
   /**
    * Compute and cache a Gabor filter bank for the given parameter set.
    * No-op when a bank with these parameters and at least as many levels
-   * already exists. NOT thread-safe: the pipeline precomputes all banks the
+   * already exists (missing levels are filled in). NOT thread-safe: the pipeline precomputes all banks the
    * enabled features require before parallel extraction (features declare
    * their needs via FeatureExtractor::gabor_requirement()).
    * @param levels Number of pyramid levels
    * @param num_orientations Number of orientations (angular spacing 180°/N)
    * @param wavelength Wavelength of the Gabor filter
    * @param bandwidth Bandwidth parameter
+   * @param min_level Lowest pyramid level that gets filtered; the levels below
+   *        stay empty (a consumer that never reads them — the orientation
+   *        feature starts at level 2 — need not pay for the largest images:
+   *        level 0 alone is 75% of the pixels of the pyramid). Levels already
+   *        present are kept.
    */
-  void compute_gabor_bank(int levels, int num_orientations, double wavelength, double bandwidth);
+  void compute_gabor_bank(int levels, int num_orientations, double wavelength, double bandwidth, int min_level = 0);
 
   /**
    * Access a previously computed Gabor bank.

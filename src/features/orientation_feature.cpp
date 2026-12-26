@@ -62,7 +62,7 @@ core::FeatureMap OrientationFeature::extract(const core::Frame& frame, DebugCont
 
   // Step 3: Compute center-surround differences across orientations and scales
   auto t_cs_start = std::chrono::high_resolution_clock::now();
-  std::vector<int> center_scales = {2, 3, 4};
+  std::vector<int> center_scales = {kFirstCenterScale, kFirstCenterScale + 1, kFirstCenterScale + 2};
   std::vector<int> delta_scales = {3, 4};
 
   cv::Mat combined;
