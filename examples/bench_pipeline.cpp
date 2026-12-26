@@ -21,10 +21,10 @@
 #include <iostream>
 #include <map>
 #include <set>
-#include <sys/resource.h>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <sys/resource.h>
 
 namespace fs = std::filesystem;
 using SteadyClock = std::chrono::steady_clock;
@@ -34,38 +34,37 @@ namespace
 
 void print_help(const char* argv0)
 {
-  std::cout
-      << "bench_pipeline - per-stage timing of the attention pipeline\n\n"
-         "Usage: "
-      << argv0
-      << " --input <image|video|dir> [options]\n\n"
-         "Input:\n"
-         "  --input <path>      image (processed repeatedly, state reset before each run: the\n"
-         "                      still-image case), video file or image directory (processed as a\n"
-         "                      stream: onset, field activity and object files carry over)\n"
-         "  --config <yaml>     configuration (default: built-in default feature set)\n"
-         "  --size WxH          resize every frame to WxH before timing (INTER_LINEAR / CUBIC up)\n"
-         "  --crop WxH          then take a WxH crop from the frame centre (ROI-cost experiments)\n"
-         "  --only a,b          run only the features with these instance names or types (a type\n"
-         "                      the config does not list is added with default parameters)\n"
-         "Measurement:\n"
-         "  --frames N          stream frames to use (default 100) / repetitions for a still (default 30)\n"
-         "  --warmup N          leading frames/repetitions discarded (default 3)\n"
-         "  --runs N            repeat the whole stream N times, state reset between runs (default 1)\n"
-         "  --attend            drive the AttentionSystem (second stage + behaviour) and time it too\n"
-         "  --cv-threads T      cv::setNumThreads(T); 0 = OpenCV default (set OMP_NUM_THREADS in the\n"
-         "                      environment for OpenMP)\n"
-         "  --serial-features   extract features one after another, no per-feature thread\n"
-         "  --frame-diff        no timing: print, as JSON, the fraction of pixels (and of 16x16 tiles,\n"
-         "                      dilated by one tile) whose grey value changes between consecutive frames\n"
-         "                      by more than 4/8/16/32 levels: the upper bound for tile-wise recomputation\n"
-         "  --stdout            keep the pipeline's console log on stdout (default: sent to /dev/null)\n"
-         "Output:\n"
-         "  --json <path>       write the result as JSON (otherwise a table on stdout)\n"
-         "  --hash              also print FNV-1a hashes of every feature map, the saliency map, the\n"
-         "                      peaks (and with --attend the scanpath), over all frames: the\n"
-         "                      bit-identity evidence for before/after comparisons\n"
-         "  --help, -h          this text\n";
+  std::cout << "bench_pipeline - per-stage timing of the attention pipeline\n\n"
+               "Usage: "
+            << argv0
+            << " --input <image|video|dir> [options]\n\n"
+               "Input:\n"
+               "  --input <path>      image (processed repeatedly, state reset before each run: the\n"
+               "                      still-image case), video file or image directory (processed as a\n"
+               "                      stream: onset, field activity and object files carry over)\n"
+               "  --config <yaml>     configuration (default: built-in default feature set)\n"
+               "  --size WxH          resize every frame to WxH before timing (INTER_LINEAR / CUBIC up)\n"
+               "  --crop WxH          then take a WxH crop from the frame centre (ROI-cost experiments)\n"
+               "  --only a,b          run only the features with these instance names or types (a type\n"
+               "                      the config does not list is added with default parameters)\n"
+               "Measurement:\n"
+               "  --frames N          stream frames to use (default 100) / repetitions for a still (default 30)\n"
+               "  --warmup N          leading frames/repetitions discarded (default 3)\n"
+               "  --runs N            repeat the whole stream N times, state reset between runs (default 1)\n"
+               "  --attend            drive the AttentionSystem (second stage + behaviour) and time it too\n"
+               "  --cv-threads T      cv::setNumThreads(T); 0 = OpenCV default (set OMP_NUM_THREADS in the\n"
+               "                      environment for OpenMP)\n"
+               "  --serial-features   extract features one after another, no per-feature thread\n"
+               "  --frame-diff        no timing: print, as JSON, the fraction of pixels (and of 16x16 tiles,\n"
+               "                      dilated by one tile) whose grey value changes between consecutive frames\n"
+               "                      by more than 4/8/16/32 levels: the upper bound for tile-wise recomputation\n"
+               "  --stdout            keep the pipeline's console log on stdout (default: sent to /dev/null)\n"
+               "Output:\n"
+               "  --json <path>       write the result as JSON (otherwise a table on stdout)\n"
+               "  --hash              also print FNV-1a hashes of every feature map, the saliency map, the\n"
+               "                      peaks (and with --attend the scanpath), over all frames: the\n"
+               "                      bit-identity evidence for before/after comparisons\n"
+               "  --help, -h          this text\n";
 }
 
 struct Stat
@@ -289,8 +288,9 @@ int main(int argc, char** argv)
     if (cv_threads > 0)
       cv::setNumThreads(cv_threads);
 
-    attention::config::ConfigLoader::Config cfg = config_path.empty() ? attention::config::ConfigLoader::create_default()
-                                                                      : attention::config::ConfigLoader::load(config_path);
+    attention::config::ConfigLoader::Config cfg = config_path.empty()
+                                                      ? attention::config::ConfigLoader::create_default()
+                                                      : attention::config::ConfigLoader::load(config_path);
     if (!only_csv.empty())
     {
       const std::vector<std::string> keep = split_csv(only_csv);
@@ -379,9 +379,9 @@ int main(int argc, char** argv)
     if (!keep_stdout)
       std::cout.rdbuf(null_out.rdbuf());
 
-    std::map<std::string, Stat> stage;                // stage name -> ms per frame
-    std::map<std::string, Stat> feat;                 // feature name -> ms per frame
-    std::map<std::string, Hasher> feature_hash;       // per feature
+    std::map<std::string, Stat> stage;          // stage name -> ms per frame
+    std::map<std::string, Stat> feat;           // feature name -> ms per frame
+    std::map<std::string, Hasher> feature_hash; // per feature
     Hasher saliency_hash, peaks_hash, scan_hash;
     std::string size_str;
     int measured = 0;
@@ -434,8 +434,7 @@ int main(int argc, char** argv)
           pipe->load_image(img, "bench");
           pipe->process();
         }
-        const long long wall_ns =
-            std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now() - t0).count();
+        const long long wall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(SteadyClock::now() - t0).count();
 
         const long long cpu_ns = process_cpu_ns() - cpu0;
         const attention::pipeline::AttentionPipeline& p = pipeline_of();
@@ -457,7 +456,8 @@ int main(int argc, char** argv)
           if (attend && sys->current_focus() != nullptr)
           {
             const auto* fo = sys->current_focus();
-            const int v[7] = {fo->frame, fo->label, fo->location.x, fo->location.y, fo->bbox.x, fo->bbox.y, fo->bbox.width};
+            const int v[7] = {fo->frame,  fo->label,  fo->location.x, fo->location.y,
+                              fo->bbox.x, fo->bbox.y, fo->bbox.width};
             scan_hash.bytes(v, sizeof(v));
             scan_hash.bytes(&fo->saliency, sizeof(float));
           }

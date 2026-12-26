@@ -334,8 +334,8 @@ void AttentionPipeline::extract_features(int pyramid_levels)
     if (requirement.orientations > 0)
     {
       // Debug output shows level 0 of the bank, so debugging filters every level
-      frame_.compute_gabor_bank(pyramid_levels, requirement.orientations, requirement.wavelength,
-                                requirement.bandwidth, is_debugging_enabled() ? 0 : requirement.min_level);
+      frame_.compute_gabor_bank(pyramid_levels, requirement.orientations, requirement.wavelength, requirement.bandwidth,
+                                is_debugging_enabled() ? 0 : requirement.min_level);
     }
   }
 
