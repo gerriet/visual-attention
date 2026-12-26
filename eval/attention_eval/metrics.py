@@ -47,10 +47,14 @@ def auc_judd(saliency, fixations):
 
     Computed as the Mann-Whitney statistic: the probability that a fixated
     pixel outscores a non-fixated one, ties counting one half. The threshold
-    sweep over fixated values the metric is usually described with gives a
-    constant map 1/(2 n_fix) instead of 0.5, and repeated fixations on one
-    pixel shift the score; this form has neither problem and agrees with the
-    sweep wherever the map has no ties. Fixations are reduced to distinct pixels.
+    sweep over fixated values the metric is usually described with has two
+    artefacts. With ties it can fall far below chance: a constant map scores
+    1/(2 n_fix) instead of 0.5, and repeated fixations on one pixel shift the
+    score. Without ties it joins its ROC points by straight lines, which adds
+    up to 1/(2 n_fix) to the area. This form has neither, so on tie-free maps
+    its values sit below the sweep's by up to that amount (about 0.005 at 100
+    fixations and 0.02 at 20): compare with published AUC-Judd numbers with
+    that in mind. Fixations are reduced to distinct pixels.
     """
     saliency = _as_map(saliency)
     rows, cols = _fixation_indices(fixations, saliency.shape)
