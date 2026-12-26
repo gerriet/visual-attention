@@ -5,6 +5,7 @@
 #include "attention/system/attention_system.h"
 #include "attention/system/behavior.h"
 #include "attention/system/object_file.h"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
@@ -544,6 +545,19 @@ TEST_CASE("motion-compensated spatial IOR: the tag's velocity is per frame, also
   CHECK(behavior->select_focus(store, 6)->label != label);
 }
 
+TEST_CASE("object-ior drops spent inhibition tags", "[system][behavior][ior]")
+{
+  system::IorBehavior behavior(system::IorBehavior::Mode::Object, "object-ior");
+  system::ObjectFileStore store;
+  // A new, far-away object every frame: each is selected once and then lost.
+  for (int f = 0; f < 80; ++f)
+  {
+    store.update({cluster_at(100 * f, 20, 0.9f)}, f);
+    REQUIRE(behavior.select_focus(store, f) != nullptr);
+  }
+  CHECK(behavior.object_tags() < 40u); // a tag lives ~31 frames (0.8^n < 1e-3); without pruning: all 80
+}
+
 TEST_CASE("AttentionSystem in Feature mode keeps no object files", "[system]")
 {
   const fs::path dir = fs::path(ATTENTION_SOURCE_DIR) / "data" / "test_images" / "motion_seq";
@@ -694,6 +708,136 @@ TEST_CASE("thesis correspondence: merged clusters are resolved by features after
     b_inactive = b_inactive || file.label == b;
   }
   CHECK(b_inactive);
+}
+
+namespace
+{
+int votes_for(const system::ObjectFile& file, const std::string& label)
+{
+  const auto it = file.labels.votes.find(label);
+  return it == file.labels.votes.end() ? 0 : it->second.count;
+}
+
+const system::ObjectFile* active_with(const system::ObjectFileStore& store, int label)
+{
+  for (const auto& f : store.active_files())
+  {
+    if (f.label == label)
+    {
+      return &f;
+    }
+  }
+  return nullptr;
+}
+} // namespace
+
+TEST_CASE("label memory: merge adds votes and inspections", "[system][objectfile][labels]")
+{
+  system::LabelMemory a, b;
+  a.add_vote("person", 0.8f);
+  a.add_inspection();
+  b.add_vote("person", 0.6f);
+  b.add_vote("car", 0.9f);
+  b.add_inspection();
+  b.add_inspection();
+  a.merge(b);
+  CHECK(a.votes.at("person").count == 2);
+  CHECK(a.votes.at("person").confidence_sum == Catch::Approx(1.4f));
+  CHECK(a.votes.at("car").count == 1);
+  CHECK(a.inspections == 3);
+}
+
+TEST_CASE("duplicate folds keep the dropped file's votes (SYS-2)", "[system][objectfile][identity][labels]")
+{
+  const cv::Vec3f red(60, 60, 230);
+  system::ObjectFileStore::Config cfg;
+  cfg.appearance_matching = true;
+  cfg.persistent_identity = true;
+  system::ObjectFileStore store(cfg);
+  system::Cluster whole = coloured_at(100, 100, red);
+  whole.bbox = cv::Rect(90, 90, 20, 20);
+  system::Cluster fragment = coloured_at(100, 125, red);
+  fragment.bbox = cv::Rect(95, 120, 10, 10);
+
+  store.update({whole}, 0);
+  const int kept = store.active_files().front().label;
+  store.add_label_vote(kept, "person", 0.9f);
+  store.update({whole, fragment}, 1);
+  const int dup = label_near(store, {100, 125});
+  REQUIRE(dup != 0);
+  REQUIRE(dup != kept);
+  store.add_label_vote(dup, "person", 0.8f);
+  store.add_label_vote(dup, "person", 0.7f);
+  store.record_inspection(dup);
+
+  SECTION("an inactive duplicate is folded into the active file")
+  {
+    store.update({whole}, 2);
+    REQUIRE(store.inactive_files().empty());
+    const system::ObjectFile* file = active_with(store, kept);
+    REQUIRE(file != nullptr);
+    CHECK(votes_for(*file, "person") == 3);
+    CHECK(file->labels.inspections == 1);
+  }
+  SECTION("an active duplicate is folded into the older file")
+  {
+    // the fragment grows over the object: boxes overlap, the colours match
+    system::Cluster grown = coloured_at(102, 104, red);
+    grown.bbox = cv::Rect(95, 95, 15, 15);
+    store.update({whole, grown}, 2);
+    REQUIRE(store.active_files().size() == 1);
+    const system::ObjectFile* file = active_with(store, kept);
+    REQUIRE(file != nullptr);
+    CHECK(votes_for(*file, "person") == 3);
+  }
+}
+
+TEST_CASE("a resolved merge keeps the votes cast on the merged file (SYS-2)",
+          "[system][objectfile][thesis][labels]")
+{
+  system::ObjectFileStore store = thesis_store();
+  store.update({featured(20, 20, {0.9f, 0.1f}), featured(34, 20, {0.1f, 0.9f})}, 0);
+  const int a = label_near(store, {20, 20});
+  const int b = label_near(store, {34, 20});
+  store.add_label_vote(a, "person", 0.9f);
+  store.add_label_vote(b, "car", 0.9f);
+  for (int frame = 1; frame <= 4; ++frame)
+  {
+    store.update({featured(27, 20, {0.85f, 0.15f})}, frame);
+    // the merged file is the focus meanwhile and is processed: it earns a vote
+    store.add_label_vote(store.active_files()[0].label, "person", 0.8f);
+    store.record_inspection(store.active_files()[0].label);
+  }
+  store.update({featured(27, 20, {0.85f, 0.15f})}, 5);
+  REQUIRE(store.active_files().size() == 1);
+  const system::ObjectFile& file = store.active_files()[0];
+  REQUIRE(file.label == a);
+  CHECK(votes_for(file, "person") == 5); // a's own vote plus four on the merged file
+  CHECK(votes_for(file, "car") == 0);    // b stays b's
+  CHECK(file.labels.inspections == 4);
+}
+
+TEST_CASE("an unresolved merge starts from both predecessors' votes (SYS-2)",
+          "[system][objectfile][thesis][labels]")
+{
+  system::ObjectFileStore store = thesis_store();
+  store.update({featured(20, 20, {0.9f, 0.1f}), featured(34, 20, {0.1f, 0.9f})}, 0);
+  const int a = label_near(store, {20, 20});
+  const int b = label_near(store, {34, 20});
+  store.add_label_vote(a, "person", 0.9f);
+  store.add_label_vote(a, "person", 0.9f);
+  store.add_label_vote(b, "car", 0.9f);
+  // equally far from both: the features cannot tell
+  for (int frame = 1; frame <= 5; ++frame)
+  {
+    store.update({featured(27, 20, {0.5f, 0.5f})}, frame);
+  }
+  REQUIRE(store.active_files().size() == 1);
+  const system::ObjectFile& file = store.active_files()[0];
+  REQUIRE(file.label != a);
+  REQUIRE(file.label != b);
+  CHECK(votes_for(file, "person") == 2);
+  CHECK(votes_for(file, "car") == 1);
 }
 
 TEST_CASE("the position rule is unchanged by the new fields", "[system][objectfile]")

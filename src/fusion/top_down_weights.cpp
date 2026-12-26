@@ -117,8 +117,9 @@ std::map<std::string, float> learn_top_down_weights(const std::vector<core::Feat
         std::to_string(inside_count) + " of " + std::to_string(total) + " pixels)");
   }
 
-  cv::Mat outside_mask;
-  cv::bitwise_not(target_mask, outside_mask);
+  // "Zero" is background whatever the mask's non-zero value is: bitwise_not
+  // would map a 0/1 mask's 1 to 254 and make everything "outside".
+  const cv::Mat outside_mask = target_mask == 0;
 
   std::map<std::string, float> weights;
   for (const auto& feature : features)

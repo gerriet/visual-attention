@@ -38,6 +38,38 @@ class TestPointMetrics(unittest.TestCase):
         auc = metrics.auc_judd(sal, fixations)
         self.assertAlmostEqual(auc, 0.5, delta=0.1)
 
+    def test_auc_judd_constant_map_is_chance(self):
+        # The threshold sweep scored this 1/(2 n_fix) = 0.167
+        auc = metrics.auc_judd(np.ones((20, 30)), [(1, 1), (2, 2), (3, 3)])
+        self.assertAlmostEqual(auc, 0.5, places=12)
+
+    def test_auc_judd_hand_computed_values(self):
+        sal = np.array([[0.0, 1.0], [2.0, 3.0]])
+        # fixated 3 against {0, 1, 2}: always above
+        self.assertAlmostEqual(metrics.auc_judd(sal, [(1, 1)]), 1.0)
+        # fixated {0, 3} against {1, 2}: 0 beats none, 3 beats both
+        self.assertAlmostEqual(metrics.auc_judd(sal, [(0, 0), (1, 1)]), 0.5)
+        # fixated 1 against {1, 1, 2}: two ties (half each), one loss
+        tied = np.array([[1.0, 1.0], [1.0, 2.0]])
+        self.assertAlmostEqual(metrics.auc_judd(tied, [(0, 0)]), 1.0 / 3.0)
+
+    def test_auc_judd_ignores_repeated_fixations_on_one_pixel(self):
+        sal = np.linspace(0, 1, 100).reshape(10, 10)
+        once = metrics.auc_judd(sal, [(3, 4), (8, 1)])
+        many = metrics.auc_judd(sal, [(3, 4), (3, 4), (3, 4), (8, 1), (8, 1)])
+        self.assertAlmostEqual(once, many, places=12)
+
+    def test_auc_judd_non_square_map_uses_x_as_column(self):
+        sal = np.zeros((3, 5))
+        sal[0, 4] = 1.0  # row 0, column 4  <=>  x=4, y=0
+        self.assertAlmostEqual(metrics.auc_judd(sal, [(4, 0)]), 1.0)
+        # x=0, y=2 is a zero among 13 other zeros and the single 1: half of 13 of 14
+        self.assertAlmostEqual(metrics.auc_judd(sal, [(0, 2)]), 13.0 / 28.0)
+
+    def test_auc_judd_all_pixels_fixated_is_nan(self):
+        sal = np.arange(4.0).reshape(2, 2)
+        self.assertTrue(np.isnan(metrics.auc_judd(sal, [(0, 0), (1, 0), (0, 1), (1, 1)])))
+
 
 class TestMapMetrics(unittest.TestCase):
     def test_cc_identity(self):

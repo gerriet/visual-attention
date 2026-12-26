@@ -223,3 +223,22 @@ TEST_CASE("a config without the block leaves the channel inactive", "[top_down_w
   REQUIRE_FALSE(config.pipeline.top_down_weights.active());
   REQUIRE(config.pipeline.top_down_weights.factor == Catch::Approx(0.0f));
 }
+
+TEST_CASE("a 0/1 target mask gives the same weights as a 0/255 mask", "[top_down_weights]")
+{
+  // The header says "non-zero inside"; ~1 is 254, so a bitwise-not "outside"
+  // mask turned the whole frame, target included, into background.
+  const cv::Rect target(10, 10, 10, 10);
+  std::vector<core::FeatureMap> features;
+  features.push_back(block_feature("separating", target, 0.4f, 0.1f));
+  features.push_back(block_feature("everywhere", target, 0.8f, 0.8f));
+
+  cv::Mat ones = cv::Mat::zeros(40, 60, CV_8U);
+  ones(target).setTo(1);
+
+  const auto expected = fusion::learn_top_down_weights(features, block_mask(target));
+  const auto actual = fusion::learn_top_down_weights(features, ones);
+  REQUIRE(actual.at("separating") == Catch::Approx(expected.at("separating")).margin(1e-4));
+  REQUIRE(actual.at("everywhere") == Catch::Approx(expected.at("everywhere")).margin(1e-4));
+  REQUIRE(actual.at("separating") > 3.0f);
+}

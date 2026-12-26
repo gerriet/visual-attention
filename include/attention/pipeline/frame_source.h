@@ -53,6 +53,8 @@ class ImageListSource : public FrameSource
 class StereoImageSource : public FrameSource
 {
  public:
+  /// @throws std::runtime_error if the lists differ in length or the i-th left
+  /// and right files do not carry the same frame number in their names.
   StereoImageSource(std::vector<std::string> left_paths, std::vector<std::string> right_paths);
 
   bool next(core::Frame& frame) override;
@@ -124,8 +126,8 @@ class LimitedFrameSource : public FrameSource
 };
 
 /**
- * Collect all image files (jpg/jpeg/png/bmp) in a directory, sorted by path.
- * Feed the result to ImageListSource.
+ * Collect all image files (jpg/jpeg/png/bmp) in a directory, sorted by path in natural order (frame_2 before
+ * frame_10, so unpadded sequence names keep their temporal order). Feed the result to ImageListSource.
  */
 std::vector<std::string> collect_image_paths(const std::string& directory);
 

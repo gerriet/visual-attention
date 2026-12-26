@@ -63,7 +63,11 @@ std::vector<cv::Rect> FaceFeature::detect(const cv::Mat& image) const
     {
       gray = image;
     }
-    cv::equalizeHist(gray, gray);
+    // Into a new buffer: for a 1-channel frame `gray` shares the frame's pixels,
+    // which other features read concurrently.
+    cv::Mat equalized;
+    cv::equalizeHist(gray, equalized);
+    gray = equalized;
     cascade_.detectMultiScale(gray, faces, config_.scale_factor, config_.min_neighbors, 0,
                               cv::Size(config_.min_size, config_.min_size));
     return faces;

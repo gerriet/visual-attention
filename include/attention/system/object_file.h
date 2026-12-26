@@ -50,6 +50,9 @@ struct LabelMemory
 
   void add_inspection() { ++inspections; }
   void add_vote(const std::string& label, float confidence);
+  // Fold another file's evidence into this one (vote counts, confidence sums
+  // and inspections add up): identity merges must not drop what was learned.
+  void merge(const LabelMemory& other);
 
   // The majority label (most votes; confidence sum breaks ties), or "" if no
   // votes yet.

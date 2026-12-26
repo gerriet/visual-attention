@@ -429,6 +429,7 @@ def run_item(backend, image, fixations, item, params):
         rows[name] = {
             "correct": int(chosen is not None and chosen == item["answer"]),
             "letter": letter,  # with item.answer_letter: audits position bias after the fact
+            "reply": getattr(backend, "last_reply", None),  # raw text: tells an abstention from a parse miss
             "tokens": tokens,
             "token_fraction": tokens / full_tokens if full_tokens else 0.0,
             "real_tokens": real,

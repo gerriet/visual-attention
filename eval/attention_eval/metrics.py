@@ -43,30 +43,35 @@ def nss(saliency, fixations):
 
 
 def auc_judd(saliency, fixations):
-    """AUC-Judd: ROC area with fixated-pixel saliency values as thresholds."""
+    """AUC-Judd: ROC area of fixated vs. non-fixated pixels.
+
+    Computed as the Mann-Whitney statistic: the probability that a fixated
+    pixel outscores a non-fixated one, ties counting one half. The threshold
+    sweep over fixated values the metric is usually described with has two
+    artefacts. With ties it can fall far below chance: a constant map scores
+    1/(2 n_fix) instead of 0.5, and repeated fixations on one pixel shift the
+    score. Without ties it joins its ROC points by straight lines, which adds
+    up to 1/(2 n_fix) to the area. This form has neither, so on tie-free maps
+    its values sit below the sweep's by up to that amount (about 0.005 at 100
+    fixations and 0.02 at 20): compare with published AUC-Judd numbers with
+    that in mind. Fixations are reduced to distinct pixels.
+    """
     saliency = _as_map(saliency)
     rows, cols = _fixation_indices(fixations, saliency.shape)
     if rows.size == 0:
         return float("nan")
 
-    fixated = saliency[rows, cols]
-    n_fix = fixated.size
-    n_pixels = saliency.size
+    flat = np.unique(rows * saliency.shape[1] + cols)
+    fixated = saliency.ravel()[flat]
+    is_fixated = np.zeros(saliency.size, dtype=bool)
+    is_fixated[flat] = True
+    others = np.sort(saliency.ravel()[~is_fixated])
+    if others.size == 0:
+        return float("nan")  # every pixel fixated: nothing to separate from
 
-    # For each threshold (fixated values, descending): TP rate over fixations,
-    # FP rate over all pixels above threshold
-    thresholds = np.sort(fixated)[::-1]
-    above = np.sort(saliency.ravel())
-    tp = np.arange(1, n_fix + 1) / n_fix
-    # number of pixels with value >= threshold, via searchsorted on sorted array
-    n_above = n_pixels - np.searchsorted(above, thresholds, side="left")
-    fp = (n_above - np.arange(1, n_fix + 1)) / max(n_pixels - n_fix, 1)
-    fp = np.clip(fp, 0.0, 1.0)
-
-    # Prepend (0,0), append (1,1) and integrate
-    tp = np.concatenate(([0.0], tp, [1.0]))
-    fp = np.concatenate(([0.0], fp, [1.0]))
-    return float(np.trapezoid(tp, fp))
+    below = np.searchsorted(others, fixated, side="left")
+    not_above = np.searchsorted(others, fixated, side="right")
+    return float(np.mean((below + 0.5 * (not_above - below)) / others.size))
 
 
 def cc(map_a, map_b):

@@ -1,4 +1,5 @@
 #include "attention/io/trace_writer.h"
+#include "attention/io/json_number.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -45,10 +46,7 @@ std::string escape_json(const std::string& s)
 
 std::string num(double v)
 {
-  std::ostringstream oss;
-  oss.precision(6);
-  oss << v;
-  return oss.str();
+  return json_number(v);
 }
 
 std::string frame_dir_name(int index)

@@ -437,6 +437,50 @@ TEST_CASE("random selection is reproducible for a seed and differs between seeds
   CHECK(a[0].location != c[0].location);
 }
 
+TEST_CASE("random selection draws the same peaks for an image alone and after another one", "[selection][random]")
+{
+  // --batch and reset_state() start every image at frame_index 0; the draws
+  // must not depend on what the generator was used for before (CORE-2), or two
+  // arms that differ in image order are not paired.
+  cv::Mat saliency(120, 160, CV_32F, cv::Scalar(0.5f));
+  attention::selection::SelectionParams shared;
+  shared.max_count = 5;
+  shared.min_distance = 10;
+  attention::selection::RandomSelection::Params params;
+  params.seed = 7;
+
+  attention::core::RunState alone_state;
+  const auto alone = attention::selection::RandomSelection(shared, params).select(saliency, alone_state);
+
+  attention::selection::RandomSelection strategy(shared, params);
+  attention::core::RunState state;
+  strategy.select(saliency, state); // another image on the same instance
+  state.reset();
+  const auto after = strategy.select(saliency, state);
+
+  REQUIRE(alone.size() == after.size());
+  for (size_t i = 0; i < alone.size(); ++i)
+  {
+    CHECK(alone[i].location == after[i].location);
+  }
+}
+
+TEST_CASE("random selection keeps drawing fresh peaks over the frames of one stream", "[selection][random]")
+{
+  cv::Mat saliency(120, 160, CV_32F, cv::Scalar(0.5f));
+  attention::selection::SelectionParams shared;
+  shared.max_count = 3;
+  shared.min_distance = 10;
+  attention::selection::RandomSelection strategy(shared, attention::selection::RandomSelection::Params{});
+  attention::core::RunState state;
+  const auto first = strategy.select(saliency, state);
+  state.frame_index = 1;
+  const auto second = strategy.select(saliency, state);
+  REQUIRE(!first.empty());
+  REQUIRE(!second.empty());
+  CHECK(first[0].location != second[0].location);
+}
+
 TEST_CASE("random selection returns fewer peaks rather than crowding them", "[selection][random]")
 {
   // A frame too small to hold max_count well-spaced points must come back

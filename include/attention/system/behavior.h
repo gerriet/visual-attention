@@ -133,6 +133,10 @@ class IorBehavior : public Behavior
   const ObjectFile* select_focus(ObjectFileStore& store, int frame) override;
   void reset() override;
 
+  /// Labels currently carrying object-IOR inhibition (Object mode); bounded
+  /// because spent tags are dropped, which tests rely on.
+  size_t object_tags() const { return object_inhib_.size(); }
+
  private:
   struct Spot
   {

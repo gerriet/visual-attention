@@ -31,6 +31,7 @@ void absorb(ObjectFile& kept, const ObjectFile& gone)
   kept.last_selected_frame = std::max(kept.last_selected_frame, gone.last_selected_frame);
   kept.selection_count += gone.selection_count;
   kept.value = std::max(kept.value, gone.value);
+  kept.labels.merge(gone.labels);
   kept.created_frame = std::min(kept.created_frame, gone.created_frame);
 }
 } // namespace
@@ -53,6 +54,17 @@ void LabelMemory::add_vote(const std::string& label, float confidence)
   Vote& vote = votes[label];
   vote.count += 1;
   vote.confidence_sum += confidence;
+}
+
+void LabelMemory::merge(const LabelMemory& other)
+{
+  for (const auto& entry : other.votes)
+  {
+    Vote& vote = votes[entry.first];
+    vote.count += entry.second.count;
+    vote.confidence_sum += entry.second.confidence_sum;
+  }
+  inspections += other.inspections;
 }
 
 std::string LabelMemory::best_label() const
@@ -389,6 +401,12 @@ void ObjectFileStore::resolve_merges(int frame)
     }
     if (winner == -1)
     {
+      // Neither predecessor continues: the new file starts from the evidence of
+      // both rather than from nothing (its recognised class is whatever the
+      // objects had in common, the majority otherwise). The predecessors keep
+      // their own copies for a later revival.
+      file.labels.merge(inactive_[index[0]].labels);
+      file.labels.merge(inactive_[index[1]].labels);
       continue;
     }
     // The merged file *is* that predecessor: it takes over label and history
@@ -406,6 +424,8 @@ void ObjectFileStore::resolve_merges(int frame)
     continued.last_seen_frame = file.last_seen_frame;
     continued.last_selected_frame = std::max(continued.last_selected_frame, file.last_selected_frame);
     continued.selection_count += file.selection_count;
+    continued.value = std::max(continued.value, file.value);
+    continued.labels.merge(file.labels); // votes cast while it was the merged file
     continued.active = true;
     for (size_t i = 0; i < file.trajectory.size(); ++i)
     {

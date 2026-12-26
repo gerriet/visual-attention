@@ -143,6 +143,12 @@ void ConfigLoader::load_priority(const YAML::Node& node, fusion::PriorityConfig&
   if (node["location_history_radius"])
   {
     config.location_history_radius = node["location_history_radius"].as<float>();
+    if (!(config.location_history_radius > 0.0f))
+    {
+      // The splat divides by radius^2: 0 would write NaN into the history map.
+      throw std::runtime_error("priority.location_history_radius must be > 0 (got " +
+                               std::to_string(config.location_history_radius) + ")");
+    }
   }
   if (node["object_value_per_selection"])
   {

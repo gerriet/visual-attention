@@ -55,13 +55,28 @@ def _prompt_text(payload):
         payload["question"], lettered)
 
 
+# The shapes of a deliberate answer, most explicit first. Matching is on the
+# reply as written: upper-casing it turned the article in "I cannot see a label"
+# into option A, which credited the blind arms with a free guess.
+_ANSWER_KEYWORD = re.compile(r"\banswer\b(?:\s+is)?\s*[:=\-]?\s*\*{0,2}\(?([A-Za-z])\)?\*{0,2}(?=\s*(?:[.,;!)\n]|$))",
+                             re.IGNORECASE)
+_PARENTHESISED = re.compile(r"\(([A-Z])\)")
+_LEADING = re.compile(r"^[\s(*]*([A-Z])(?:[\s.):,*]*$|[.):,])")
+
+
 def _parse_letter(text, n_choices):
-    """The first isolated option letter in a reply (not part of a longer word
-    like "ANSWER"), or None — an abstention, which the harness scores wrong."""
+    """The option letter a reply commits to, or None — an abstention, which the
+    harness scores wrong. Only an unmistakable form counts: "answer: X" (any
+    case), "(X)", or a capital letter that opens the reply as an option label
+    ("B", "B.", "B) the red car"). A capital that is merely a word ("A", "I"),
+    or a letter inside a refusal, is not an answer."""
     valid = {chr(65 + i) for i in range(n_choices)}
-    for match in re.finditer(r"(?<![A-Z])([A-Z])(?![A-Z])", text.strip().upper()):
-        if match.group(1) in valid:
-            return match.group(1)
+    text = text.strip()
+    for pattern in (_ANSWER_KEYWORD, _PARENTHESISED, _LEADING):
+        for match in pattern.finditer(text):
+            letter = match.group(1).upper()
+            if letter in valid:
+                return letter
     return None
 
 
@@ -85,6 +100,7 @@ class VLMBackend:
     """Answer a multiple-choice visual question over a set of images."""
 
     name = "base"
+    last_reply = None  # the raw text behind the last answer(), for after-the-fact audits
 
     def answer(self, payload):
         """Return the chosen option letter ('A'/'B'/...), or None to abstain
@@ -197,6 +213,7 @@ class ClaudeVLM(VLMBackend):
             messages=self._blocks(payload),
         )
         text = "".join(b.text for b in response.content if b.type == "text")
+        self.last_reply = text
         return _parse_letter(text, len(payload["choices"]))
 
     def count_tokens(self, payload):
@@ -287,7 +304,9 @@ class OllamaVLM(VLMBackend):
         return response
 
     def answer(self, payload):
-        return _parse_letter(self._chat(payload)["message"]["content"], len(payload["choices"]))
+        text = self._chat(payload)["message"]["content"]
+        self.last_reply = text
+        return _parse_letter(text, len(payload["choices"]))
 
     def count_tokens(self, payload):
         return self._chat(payload).get("prompt_eval_count")

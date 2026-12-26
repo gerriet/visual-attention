@@ -10,8 +10,15 @@ RandomSelection::RandomSelection(const SelectionParams& shared, const Params& pa
 {
 }
 
-std::vector<core::Peak> RandomSelection::select(const cv::Mat& saliency, core::RunState& /*state*/) const
+std::vector<core::Peak> RandomSelection::select(const cv::Mat& saliency, core::RunState& state) const
 {
+  // A stream starts at frame 0 (also after reset_state() between batch stills):
+  // reseed, so an image draws the same locations alone or after any other, and
+  // two arms stay paired. Later frames of the stream continue the sequence.
+  if (state.frame_index == 0)
+  {
+    rng_.seed(params_.seed);
+  }
   std::vector<core::Peak> peaks;
   if (saliency.empty() || shared_.max_count <= 0)
   {
