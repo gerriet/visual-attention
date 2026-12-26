@@ -9,6 +9,40 @@ times carry that noise; the "min" columns approximate a quiet machine, and CPU t
 per frame is the steadier number. The numbers are marked *(under load)* and are meant
 to be replaced: `tools/bench_all.py quick` (below) re-measures the before/after table.
 
+## Addendum, 2026-12-26: the all-core figure was a race
+
+Measured on the idle machine after the sections below were written. On all cores
+the optimised build was bimodal: the default profile on vtest took 23 ms per frame
+in most processes and 8 ms in some. The cause is in OpenCV, not in this code:
+`cv::parallel_for_` keeps one process-wide flag for nested loops
+(`flagNestedParallelFor` in `modules/core/src/parallel.cpp`), so a loop entered
+while any other thread is inside one runs serially. The pipeline extracts each
+feature on its own thread and most features open short parallel regions, so
+symmetry's loop over orientations usually lost and ran on one core.
+
+Symmetry now runs that loop on threads of its own
+(`for_each_index_concurrently` in `src/features/symmetry_feature.cpp`). Output is
+unchanged: every feature, saliency, peak and scanpath hash is identical with and
+without it on six cases, all cores and one thread, apart from the onset feature,
+whose map already differs between two all-core runs of one binary.
+
+Milliseconds per frame, median of five processes, 768x576 video and a 512x480 still:
+
+| case | baseline | optimised, `parallel_for_` | optimised, own threads |
+|---|---|---|---|
+| default, vtest, all cores | 87.5 | 22.9 | 7.9 |
+| attend, vtest, all cores (with second stage) | 85.3 | 23.2 | 7.9 |
+| modern, fruits still, all cores | 102.6 | 38.4 | 11.0 |
+| modern, vtest, all cores | 68.7 | 9.2 | 10.2 |
+| default, vtest, one thread | 89.3 | 30.3 | 30.3 |
+| modern, vtest, one thread | 67.7 | 31.9 | 31.9 |
+
+Against the baseline binary the fixation locations, labels and boxes are identical
+on 120 frames of vtest under `configs/attend.yaml`, `configs/thesis/attend_field.yaml`
+and `configs/attend_identity.yaml`, and on the four sample stills under the default,
+modern and thesis profiles. Three of 360 scanpath saliency values differ in the sixth
+digit, from the symmetry change described under "Optimisations".
+
 ## Method and limits
 
 - `build/bench_pipeline` (`examples/bench_pipeline.cpp`): monotonic nanosecond clock, per stage

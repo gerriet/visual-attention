@@ -3,7 +3,69 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace
+{
+// Runs body(Range(i, i + 1)) for every i in [0, count) on its own thread.
+//
+// Why not cv::parallel_for_: OpenCV runs a parallel_for_ serially whenever any
+// other thread of the process is inside one (a process-wide flag meant for
+// nested loops). The pipeline extracts features on one thread each, and most
+// of them call OpenCV functions that open short parallel regions, so this
+// feature's loop over orientations lost that race in most runs and executed
+// serially: 20 ms where 4 ms was available.
+//
+// Precondition: the iterations are independent and each writes only its own
+// slot. With one OpenCV thread configured the loop stays sequential, so a
+// single-thread run is unchanged.
+//
+// An exception must not leave a worker thread (that is std::terminate), so
+// each iteration's is caught, every thread is joined, and the first one in
+// index order is rethrown on the calling thread, as parallel_for_ would.
+template <typename Body>
+void for_each_index_concurrently(int count, const Body& body)
+{
+  if (count <= 1 || cv::getNumThreads() <= 1)
+  {
+    body(cv::Range(0, count));
+    return;
+  }
+  std::vector<std::exception_ptr> errors(static_cast<size_t>(count));
+  const auto run = [&body, &errors](int i)
+  {
+    try
+    {
+      body(cv::Range(i, i + 1));
+    }
+    catch (...)
+    {
+      errors[static_cast<size_t>(i)] = std::current_exception();
+    }
+  };
+  std::vector<std::thread> workers;
+  workers.reserve(static_cast<size_t>(count - 1));
+  for (int i = 1; i < count; ++i)
+  {
+    workers.emplace_back(run, i);
+  }
+  run(0);
+  for (std::thread& worker : workers)
+  {
+    worker.join();
+  }
+  for (const std::exception_ptr& error : errors)
+  {
+    if (error)
+    {
+      std::rethrow_exception(error);
+    }
+  }
+}
+} // namespace
 
 namespace attention
 {
@@ -122,25 +184,25 @@ std::vector<cv::Mat> SymmetryFeature::edge_energy(const cv::Mat& gray_float) con
   // The orientations are independent (each writes its own slot), so running
   // them concurrently gives bit-identical maps. The big-kernel filters go
   // through a DFT that OpenCV does not itself spread over threads.
-  cv::parallel_for_(cv::Range(0, config_.num_orientations),
-                    [&](const cv::Range& range)
-                    {
-                      for (int o = range.start; o < range.end; ++o)
-                      {
-    cv::Mat e = quadrature_energy(gray_float, gabor_kernels_[o]);
-    e *= energy_calibration_ * config_.gabor_gain;
-    cv::min(e, 1.0f, e); // the original clips the Gabor magnitude (at 255)
-    if (border > 0)
-    {
-      // Filter responses at the image border are artefacts of the padding
-      e.rowRange(0, border).setTo(0.0f);
-      e.rowRange(e.rows - border, e.rows).setTo(0.0f);
-      e.colRange(0, border).setTo(0.0f);
-      e.colRange(e.cols - border, e.cols).setTo(0.0f);
-    }
-    energy[o] = e;
-                      }
-                    });
+  for_each_index_concurrently(config_.num_orientations,
+                              [&](const cv::Range& range)
+                              {
+                                for (int o = range.start; o < range.end; ++o)
+                                {
+                                  cv::Mat e = quadrature_energy(gray_float, gabor_kernels_[o]);
+                                  e *= energy_calibration_ * config_.gabor_gain;
+                                  cv::min(e, 1.0f, e); // the original clips the Gabor magnitude (at 255)
+                                  if (border > 0)
+                                  {
+                                    // Filter responses at the image border are artefacts of the padding
+                                    e.rowRange(0, border).setTo(0.0f);
+                                    e.rowRange(e.rows - border, e.rows).setTo(0.0f);
+                                    e.colRange(0, border).setTo(0.0f);
+                                    e.colRange(e.cols - border, e.cols).setTo(0.0f);
+                                  }
+                                  energy[o] = e;
+                                }
+                              });
   return energy;
 }
 
@@ -202,16 +264,16 @@ cv::Mat SymmetryFeature::symmetry_at_scale(const std::vector<cv::Mat>& energy, s
     // Filter the orientations concurrently, then add them in orientation order:
     // float addition is not associative, and this keeps the sums bit-identical
     // to the sequential loop.
-    cv::parallel_for_(cv::Range(0, config_.num_orientations),
-                      [&](const cv::Range& range)
-                      {
-                        for (int o = range.start; o < range.end; ++o)
-                        {
-                          cv::Mat filtered;
-                          accumulate_taps(energy[o], kernels[o].taps, filtered);
-                          summed[o] = filtered / kernels[o].normalization;
-                        }
-                      });
+    for_each_index_concurrently(config_.num_orientations,
+                                [&](const cv::Range& range)
+                                {
+                                  for (int o = range.start; o < range.end; ++o)
+                                  {
+                                    cv::Mat filtered;
+                                    accumulate_taps(energy[o], kernels[o].taps, filtered);
+                                    summed[o] = filtered / kernels[o].normalization;
+                                  }
+                                });
     cv::Mat band = cv::Mat::zeros(size, CV_32F);
     for (int o = 0; o < config_.num_orientations; ++o)
     {
