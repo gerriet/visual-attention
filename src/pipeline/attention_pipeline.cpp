@@ -22,7 +22,12 @@ namespace
 {
 using SteadyClock = std::chrono::steady_clock;
 
-long long ns_between(SteadyClock::time_point a, SteadyClock::time_point b)
+// Both points must come from the same clock, whichever it is: the older stage
+// timers use high_resolution_clock, which is steady_clock with libc++ and
+// system_clock with libstdc++, so a steady_clock signature compiled on macOS
+// and not on Linux.
+template <typename TimePoint>
+long long ns_between(TimePoint a, TimePoint b)
 {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count();
 }
