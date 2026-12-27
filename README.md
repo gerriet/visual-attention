@@ -187,26 +187,41 @@ and reported. **One table says where every hypothesis stands, and which verdicts
 rest on a confirmatory run rather than a first pass: [STATUS.md](docs/STATUS.md).**
 The summaries below are that table in prose.
 
-- **Object-based inhibition of return in dynamic scenes (H1): supported.** 30
-  fresh scenes per regime, predictions written down beforehand (pessimistic
-  ones — three of four were refuted): object-based IOR reaches new objects
+- **Object-based inhibition of return in dynamic scenes (H1): supported in
+  direction, smaller than first reported.** 30 fresh scenes per regime,
+  predictions written down beforehand (pessimistic ones — three of four were
+  refuted): object-based IOR reaches new objects
   sooner than space-based IOR (latency −0.5 / −4.4 / −2.6 frames) *and* keeps
   cycling through the scene more evenly, in every regime, also against a
   motion-compensated location tag. The project's earlier "honest negative" on
   this was about the reimplementation, not the thesis: it was measured on
   stage-1 features that were not the thesis's — found and fixed by the
-  replication dossier.
+  replication dossier. A control from December 2026 (exploratory) gave the
+  spatial tag its best radius instead of the hand-set one: the direction holds
+  on how evenly the scene is cycled, from about 12 px/frame, and on latency for
+  late arrivals in crowded scenes; the sizes are smaller (the −4.4 came mostly
+  from the hand-set radii); and without persistent identity a tuned
+  motion-compensated tag is as fast on the first sweep in 4-object scenes.
   [DYNAMIC_IOR_STUDY.md](docs/DYNAMIC_IOR_STUDY.md)
 - **Scanpaths vs human gaze on stills (H4).** On all 1003 MIT1003 images the
   thesis model's scanpath is measurably above random, by little, well below
   "stay in the middle", and far from human-vs-human agreement; the second
   stage's ordering does not help on stills — its benefit is in dynamic scenes
   (H1). A side result: ScanMatch cannot tell the constant-centre path from the
-  inter-observer ceiling on this dataset. [SCANPATH_VS_HUMAN.md](docs/SCANPATH_VS_HUMAN.md)
-- **Recognition gated by attention (H2).** Detectors restricted to attended ROIs
-  recover 0.61 of full-frame person detections at 7.5% of the detector pixels —
-  **+0.15 over a random-ROI floor that costs twice the pixels**, and against a
-  motion-gated baseline that recovers nothing matchable at all.
+  inter-observer ceiling on this dataset. With centre bias controlled
+  (December 2026, exploratory and post hoc) the model's map does predict where
+  people look in a given image: shuffled AUC 0.60 against 0.50 for a centre
+  prior, and it improves a centre prior (NSS +0.12).
+  [SCANPATH_VS_HUMAN.md](docs/SCANPATH_VS_HUMAN.md)
+- **Recognition gated by attention (H2): not supported as stated, for a cheap
+  detector.** Detectors restricted to attended ROIs recover 0.61 of full-frame
+  person detections at 7.5% of the detector pixels on one clip. The "random-ROI
+  floor" this was compared with was not random. With the controls redone in
+  December 2026 (exploratory), attended ROIs score about level with random
+  windows of the same size on six MOT15 clips (0.34 against 0.32 of the
+  ground-truth tracks) and below the same detector run on every 8th full frame
+  at the same detector pixels (0.58). Whether gating pays for an expensive
+  recogniser, which is the case the argument is about, is untested.
   [GATED_RECOGNITION.md](docs/GATED_RECOGNITION.md)
 - **Priority map (H5).** A top-down target channel is decisive for search on
   synthetic scenes (33.4 → 0.1 frames to target). On COCO-Search18 a dense
@@ -225,10 +240,16 @@ The summaries below are that table in prose.
   On DAVIS-2017 every arm ties, at 480p *and* at full resolution: the
   "which of these appears?" question survives downsampling, so the budget
   never binds. Testing this on real video needs questions about fine detail.
+  Baselines added in December 2026 (exploratory, no model in the loop) narrow
+  the synthetic result: where every object has its own colour, a colour hash
+  with no tracker delivers as many of the codes as object files do (1.00
+  against 0.97); object files earn their place where objects share a colour
+  (0.88 against 0.74 for the best baseline without a tracker).
   [VLM_VIDEO.md](docs/VLM_VIDEO.md)
 
 What is still owed — H7's confirmatory run on fresh seeds, H6 at full scale,
-one control each for H2 and H5 — is listed in [STATUS.md](docs/STATUS.md).
+H2 with an expensive recogniser, the category-specific part of H5 — is listed
+in [STATUS.md](docs/STATUS.md).
 Where this stands for a publication, and what a reviewer would object to:
 [PAPER_READINESS.md](docs/PAPER_READINESS.md).
 
@@ -298,6 +319,7 @@ to check that everything still works.
 - [thesis_vs_modern.md](docs/thesis_vs_modern.md) — thesis model vs. modern saliency models
 - [ALTERNATIVE_FEATURES.md](docs/ALTERNATIVE_FEATURES.md) · [SELECTION_BACKENDS.md](docs/SELECTION_BACKENDS.md) — pluggable operators / trackers
 - [DYNAMIC_IOR_STUDY.md](docs/DYNAMIC_IOR_STUDY.md) · [GATED_RECOGNITION.md](docs/GATED_RECOGNITION.md) · [SCANPATH_VS_HUMAN.md](docs/SCANPATH_VS_HUMAN.md) · [PRIORITY_MAP.md](docs/PRIORITY_MAP.md) · [VLM_FRONT_END.md](docs/VLM_FRONT_END.md) · [VLM_VIDEO.md](docs/VLM_VIDEO.md) — the H1, H2, H4, H5, H6 and H7 studies
+- [H1_ROBUSTNESS.md](docs/H1_ROBUSTNESS.md) · [H2_CONTROLS_REDONE.md](docs/H2_CONTROLS_REDONE.md) · [H4_CENTRE_BIAS.md](docs/H4_CENTRE_BIAS.md) · [H7_BASELINES.md](docs/H7_BASELINES.md) · [H9_ORACLE.md](docs/H9_ORACLE.md) — exploratory controls for H1, H2, H4 and H7 from the December 2026 audit (their code is not on `main`)
 - [REPLICATION_DOSSIER.md](docs/replication/REPLICATION_DOSSIER.md) — the dissertation's own findings, re-run: eccentricity, colour contrast, symmetry and exclusivity replicate; what was not attempted yet
 - [PAPER_READINESS.md](docs/PAPER_READINESS.md) — what could be published, and what is missing
 - [CRITICAL_REVIEW_2026-09.md](docs/CRITICAL_REVIEW_2026-09.md) · [HYPOTHESIS_CLOSURE_PLAN.md](docs/HYPOTHESIS_CLOSURE_PLAN.md) · [FEATURE_ASSESSMENT.md](docs/FEATURE_ASSESSMENT.md) — the 2026-09 review: what is solid, what is not, and the plan to close the open hypotheses
