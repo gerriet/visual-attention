@@ -47,6 +47,13 @@ struct PriorityConfig
   float object_value_per_selection = 0.2f; // value accrued by being selected
   float object_value_decay = 0.98f;        // per-frame leak of object value
 
+  // Fixed-scale mode (set from `pipeline.fusion: weighted-mean`, see
+  // keeps_feature_scale): the terms below are added to the bottom-up map and
+  // the result is clamped to [0, 1] instead of min-max renormalised. Each
+  // weight is then in saliency units: the amount a location whose channel is
+  // 1 gains. Off (default) = the renormalising behaviour, bit-identical.
+  bool fixed_scale = false;
+
   bool top_down_active() const
   {
     return top_down_weight > 0.0f && (!top_down_map_path.empty() || !target_color.empty());
@@ -56,8 +63,9 @@ struct PriorityConfig
 
 /**
  * The pipeline-level top-down combination: bottom_up + w_td * top_down,
- * renormalized to [0, 1]. Returns bottom_up untouched (same cv::Mat) when no
- * top-down channel is active — the default path stays bit-identical.
+ * renormalized to [0, 1] (clamped to [0, 1] instead when
+ * PriorityConfig::fixed_scale, so a frame without anything in it stays empty). Returns bottom_up untouched (same
+ * cv::Mat) when no top-down channel is active — the default path stays bit-identical.
  */
 class TopDownChannel
 {
@@ -103,7 +111,10 @@ class HistoryChannels
   /**
    * Combine the (already top-down-adjusted) saliency with the history terms:
    * priority = saliency + w_obj * object_value + w_loc * location_history,
-   * renormalized to [0, 1]. Returns saliency untouched when inactive.
+   * renormalized to [0, 1] (clamped when PriorityConfig::fixed_scale; a
+   * location-history or value boost then also lifts an empty frame at the
+   * remembered places, which is the term's purpose). Returns saliency
+   * untouched when inactive.
    */
   cv::Mat apply(const cv::Mat& saliency, const std::vector<system::ObjectFile>& objects) const;
 

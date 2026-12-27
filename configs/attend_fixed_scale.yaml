@@ -1,0 +1,63 @@
+# FIXED-SCALE VARIANT of attend.yaml (exploratory; docs/FIXED_SCALE_FUSION.md).
+# Identical except `pipeline.fusion: weighted-mean`: the fused map keeps the
+# features' absolute [0, 1] scale instead of being min-max stretched on every
+# frame, so a frame with nothing in it stays empty.
+#
+# Besides the fusion, one parameter: eccentricity.min_equalize_range (see there).
+# segment_min (0.1) is kept; it is now an absolute level on the features' scale.
+#
+# Modern track (docs/adr/0005): the second-stage profile the usefulness studies
+# run on (H2, H7) — free to change when a measured improvement says so. The
+# dissertation's own second-stage profile is configs/thesis/attend.yaml (H1).
+#
+# AttentionSystem profile (roadmap M6): the classic feature set feeding the
+# symbolic second stage. Use with --attend on a temporal sequence:
+#
+#   ./attention --attend <dir|video> --config configs/attend.yaml \
+#       --output results/attend --emit-scanpath results/scanpath.json
+#
+# --attend runs the full system: features → fusion → saliency (this config),
+# then object files + the Exploration behavior maintain the scanpath. The
+# second-stage / behavior parameters (dwell, correspondence radius, action
+# mode) are AttentionSystem::Config defaults; the pipeline part is below.
+#
+# Without --config, --attend uses the default feature set plus onset (motion
+# helps object correspondence).
+
+pipeline:
+  fusion: weighted-mean
+  # A cheap selection: under --attend the system segments the fused saliency
+  # itself, so the pipeline's own peak selection is unused. nms avoids the
+  # neural field's cross-frame IOR fighting the object-file tracking.
+  selection: nms
+
+features:
+  # Stage 1 = configs/modern.yaml (the best measured base, 2026-09-20) + onset
+  color-munsell:
+    weight: 1.0
+    params:
+      exclusivity: 1.1
+  color:
+    enabled: false
+  eccentricity:
+    weight: 1.0
+    params:
+      exclusivity: 1.1
+      # Equalisation stretches a blank frame's +-1 grey level of sensor noise to
+      # full contrast; the ~450 noise segments then respond up to ~0.8 and, on a
+      # fixed scale, still clear segment_min (0.1) after the 1/4 averaging by
+      # fusion. 16 levels of range = "there is a picture"; no effect on any
+      # frame with real contrast (docs/FIXED_SCALE_FUSION.md, eccentricity).
+      min_equalize_range: 16
+  symmetry:
+    weight: 1.0
+  onset:
+    weight: 1.0
+  intensity:
+    enabled: false
+  orientation:
+    enabled: false
+
+output:
+  output_dir: "results/"
+  display: false

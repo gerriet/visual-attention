@@ -57,6 +57,17 @@ struct TopDownWeightConfig
   /// Mixing factor t ∈ [0, 1]: 0 = pure bottom-up (default), 1 = pure top-down.
   float factor = 0.0f;
 
+  /// Fixed-scale mode (set from `pipeline.fusion: weighted-mean`): S_td is not
+  /// min-max stretched but taken on the features' scale,
+  ///     S_td = clamp((E - I) / sum_{w_i > 1} w_i, 0, 1)
+  /// i.e. 1 where every excited channel is 1 and nothing inhibits, 0 on a
+  /// frame where nothing responds (also 0 when no channel is excitatory: an
+  /// inhibition alone has no positive evidence). The mix with S_bu is then
+  /// convex and needs no renormalisation: the factor t is the share of the
+  /// final scale that top-down evidence can fill, and a bottom-up-only peak
+  /// reaches at most 1 - t. Off (default) = the renormalising behaviour.
+  bool fixed_scale = false;
+
   bool active() const { return factor > 0.0f && !weights.empty(); }
 };
 
@@ -76,7 +87,8 @@ class TopDownWeights
    * Mix the bottom-up map with the top-down map built from `features`.
    * @param bottom_up fused saliency, CV_32F in [0, 1]
    * @param features the same feature maps that produced it
-   * @return `(1 − t)·S_bu + t·S_td`, renormalized to [0, 1]; `bottom_up`
+   * @return `(1 − t)·S_bu + t·S_td`, renormalized to [0, 1] (not renormalised
+   *         in fixed-scale mode: both terms already are on [0, 1]); `bottom_up`
    *         itself (same cv::Mat) when the config is inactive or no weighted
    *         feature is present.
    * @pre every feature map is CV_32F and the size of `bottom_up`
@@ -84,7 +96,8 @@ class TopDownWeights
   cv::Mat apply(const cv::Mat& bottom_up, const std::vector<core::FeatureMap>& features) const;
 
   /**
-   * The top-down map `S_td` alone, normalized to [0, 1] — for debugging, for
+   * The top-down map `S_td` alone, normalized to [0, 1] (or on the features'
+   * scale in fixed-scale mode) — for debugging, for
    * figures, and for the study's "what did it actually weight" column. Empty
    * when no weighted feature is present.
    */

@@ -79,8 +79,15 @@ void AttentionPipeline::build_components()
   }
 
   fusion_ = fusion::create_fusion_strategy(config_.fusion);
-  top_down_ = std::make_unique<fusion::TopDownChannel>(config_.priority);
-  top_down_weights_ = std::make_unique<fusion::TopDownWeights>(config_.top_down_weights);
+  // The terms after fusion follow the fusion's scale convention: with a
+  // fixed-scale fusion they must not min-max renormalise either.
+  const bool fixed_scale = fusion::keeps_feature_scale(config_.fusion);
+  fusion::PriorityConfig priority = config_.priority;
+  priority.fixed_scale = fixed_scale;
+  fusion::TopDownWeightConfig top_down_weights = config_.top_down_weights;
+  top_down_weights.fixed_scale = fixed_scale;
+  top_down_ = std::make_unique<fusion::TopDownChannel>(priority);
+  top_down_weights_ = std::make_unique<fusion::TopDownWeights>(top_down_weights);
 
   selection::SelectionParams selection_params;
   selection_params.min_distance = config_.peak_min_distance;

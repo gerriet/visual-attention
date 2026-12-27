@@ -69,10 +69,17 @@ class EccentricityFeature : public FeatureExtractor
     float max_area = 30.0f;          // in percent of the image area
     int connectivity = 4;            // 4 or 8, for growth and dilation
     bool equalize = true;            // histogram-equalise first, as the original does
-    float saliency_offset = 0.0f;    // eccentricities below it give no saliency (source: 0.2)
-    float min_oriented = 0.05f;      // below this eccentricity a segment has no orientation
-    Exclusivity exclusivity;         // off by default; configs/thesis/thesis.yaml: 1.1
-    int compute_at_scale = 0;        // pyramid level (0 = full resolution, -1 = auto, see below)
+    /// Equalise only if the image's grey range (max - min) is at least this
+    /// many levels. 0 = always, as the original does (the replication profiles
+    /// and the default). With it > 0 a blank frame with +-1 grey level of noise
+    /// is no longer stretched into full-contrast texture, whose ~450 small
+    /// segments otherwise give a spurious response of up to ~0.8
+    /// (docs/FIXED_SCALE_FUSION.md). Opt-in: it only ever *skips* equalisation.
+    int min_equalize_range = 0;
+    float saliency_offset = 0.0f; // eccentricities below it give no saliency (source: 0.2)
+    float min_oriented = 0.05f;   // below this eccentricity a segment has no orientation
+    Exclusivity exclusivity;      // off by default; configs/thesis/thesis.yaml: 1.1
+    int compute_at_scale = 0;     // pyramid level (0 = full resolution, -1 = auto, see below)
     /// With compute_at_scale -1: work on a copy whose longer side is at most
     /// this (as symmetry does); smaller images are used as they are. The
     /// segmentation is defined in pixels (3x3 Sobel, one-pixel dilation
