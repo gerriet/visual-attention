@@ -163,11 +163,13 @@ TEST_CASE("fixed-scale top-down weights: nothing responding stays empty, and the
   // hot = 1 on a patch: E = 4, divisor 4, S_td = 1 there; bottom-up 0.3 there.
   cv::Mat bottom_up = cv::Mat::zeros(40, 60, CV_32F);
   bottom_up(cv::Rect(10, 10, 8, 8)).setTo(0.3f);
-  const std::vector<core::FeatureMap> present = {blob("hot", cv::Rect(10, 10, 8, 8), 1.0f), core::FeatureMap("cold", zero)};
+  const std::vector<core::FeatureMap> present = {blob("hot", cv::Rect(10, 10, 8, 8), 1.0f),
+                                                 core::FeatureMap("cold", zero)};
   const cv::Mat mixed = weights.apply(bottom_up, present);
   CHECK(value_at(mixed, {12, 12}) == Approx(0.5f * 0.3f + 0.5f * 1.0f));
   // Inhibition subtracts and the result is clamped at 0.
-  const std::vector<core::FeatureMap> inhibited = {core::FeatureMap("hot", zero), blob("cold", cv::Rect(10, 10, 8, 8), 1.0f)};
+  const std::vector<core::FeatureMap> inhibited = {core::FeatureMap("hot", zero),
+                                                   blob("cold", cv::Rect(10, 10, 8, 8), 1.0f)};
   CHECK(value_at(weights.top_down_map(bottom_up, inhibited), {12, 12}) == Approx(0.0f));
 }
 
@@ -214,7 +216,8 @@ TEST_CASE("modern fixed-scale profile: a noise-only frame gives no peaks; with a
   CHECK(cv::norm(with_object.get_saliency_map().peaks.front().location - cv::Point(220, 120)) < 25.0);
 }
 
-TEST_CASE("the min-max profile does emit peaks on the noise frame (the defect the option fixes)", "[fixed_scale][pipeline]")
+TEST_CASE("the min-max profile does emit peaks on the noise frame (the defect the option fixes)",
+          "[fixed_scale][pipeline]")
 {
   const auto empty = run("modern.yaml", noise_frame(false));
   CHECK_FALSE(empty.get_saliency_map().peaks.empty());
@@ -236,9 +239,16 @@ TEST_CASE("attend fixed-scale profile: a noise-only frame produces no clusters",
   }
 }
 
-TEST_CASE("eccentricity: equalisation of a near-blank frame is opt-out, default unchanged", "[fixed_scale][eccentricity]")
+TEST_CASE("eccentricity: equalisation of a near-blank frame is opt-out, default unchanged",
+          "[fixed_scale][eccentricity]")
 {
-  const cv::Mat noise = [] { cv::Mat g(256, 256, CV_8UC1); cv::RNG rng(1); rng.fill(g, cv::RNG::UNIFORM, 127, 130); return g; }();
+  const cv::Mat noise = []
+  {
+    cv::Mat g(256, 256, CV_8UC1);
+    cv::RNG rng(1);
+    rng.fill(g, cv::RNG::UNIFORM, 127, 130);
+    return g;
+  }();
 
   features::EccentricityFeature::Config on; // default: always equalise, as the original does
   features::EccentricityFeature::Config guarded = on;

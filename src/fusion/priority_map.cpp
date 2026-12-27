@@ -143,7 +143,7 @@ cv::Mat TopDownChannel::relevance(const cv::Size& size, const cv::Mat& frame_bgr
     cv::Mat resized;
     cv::resize(file_map_, resized, size, 0, 0, cv::INTER_LINEAR);
     // Both are [0, 1] similarities; fixed scale averages them (still [0, 1]).
-    channel = channel.empty() ? resized
+    channel = channel.empty()       ? resized
               : config_.fixed_scale ? cv::Mat(0.5 * (channel + resized))
                                     : cv::Mat(normalized(channel + resized));
   }

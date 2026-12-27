@@ -64,8 +64,8 @@ struct PriorityConfig
 /**
  * The pipeline-level top-down combination: bottom_up + w_td * top_down,
  * renormalized to [0, 1] (clamped to [0, 1] instead when
- * PriorityConfig::fixed_scale, so a frame without anything in it stays empty). Returns bottom_up untouched (same cv::Mat) when no
- * top-down channel is active — the default path stays bit-identical.
+ * PriorityConfig::fixed_scale, so a frame without anything in it stays empty). Returns bottom_up untouched (same
+ * cv::Mat) when no top-down channel is active — the default path stays bit-identical.
  */
 class TopDownChannel
 {
