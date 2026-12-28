@@ -27,6 +27,11 @@ struct Cluster
   // (thesis §7.2.2: "extracted from the feature maps over the known area of
   // the activity cluster"). Empty when there are no feature maps.
   std::vector<float> features;
+  // The instance name of each entry of `features` (same length and order), or
+  // empty when the source of the clusters has no names. The list of applicable
+  // features is not the same on every frame of a stream: onset has no map on
+  // frame 0, a stereo feature none without a right image.
+  std::vector<std::string> feature_names;
   cv::Point2f centroid_exact = cv::Point2f(-1.0f, -1.0f); // sub-pixel centroid where the source has one
 };
 
@@ -95,8 +100,11 @@ struct ObjectFile
   cv::Vec3f appearance = cv::Vec3f(0, 0, 0); // leaky-integrated mean colour (BGR)
   // Thesis §7.2.2 / Abb. 7.1: current feature means, and their leaky-integrated
   // history (what correspondence compares against).
+  // Invariant: features, avg_features and (unless it is empty) feature_names
+  // have the same length and order.
   std::vector<float> features;
   std::vector<float> avg_features;
+  std::vector<std::string> feature_names; // as in Cluster: those of the cluster that last updated the file
   cv::Point2f centroid_exact = cv::Point2f(-1.0f, -1.0f); // as in Cluster
   // Thesis §7.2.3: a file created for two merged activity clusters points at
   // both predecessors until their features decide which of them it is.
@@ -144,7 +152,10 @@ class ObjectFileStore
     // Reconstructed where the text is silent: the tolerance within which two
     // feature distances count as equal, and the gate for (4). With no feature
     // means at all (a bare saliency map) the feature criteria are vacuous and
-    // position decides. Ignores the three opt-ins below.
+    // position decides. The same holds, unless features_by_name is set, wherever
+    // the two feature lists differ in length: between frame 0 and frame 1 of a
+    // stream with an onset feature the rule compares nothing. Ignores the three
+    // opt-ins further down (motion prediction, appearance, persistent identity).
     Thesis
   };
 
@@ -157,6 +168,28 @@ class ObjectFileStore
     double feature_tolerance = 0.05;
     double feature_gate = 0.15;
     int merge_resolve_frames = 4; // thesis: "in the experiments carried out it was 4"
+    // Feature means are compared, and their leaky average is continued, by
+    // feature name over the features both sides carry, instead of by position.
+    // By position (the default) two lists of different length are not compared
+    // at all, and the average of a file whose list changes starts over. The
+    // list changes after frame 0 of every stream with an onset feature, so by
+    // position Rule::Thesis matches frame 1 to frame 0 on position alone, never
+    // revives a file last seen on frame 0 by its features, and cannot resolve a
+    // merge of two frame-0 files.
+    //   - Distance: L2 over the common features. A file with fewer features in
+    //     common is compared on fewer terms; nothing is rescaled.
+    //   - A side without names (clusters from a source that has none): that
+    //     pair is compared by position, as with the option off.
+    //   - Names on both sides and none in common: nothing is compared. The
+    //     file takes no part in the feature criterion, position decides, and a
+    //     merge with such a predecessor is left unresolved.
+    //   - Average: a feature the file did not carry starts at the cluster's
+    //     value; one the cluster does not carry is dropped from the file.
+    // Under Rule::Position nothing is compared, and only the stored averages
+    // differ. Default off, so that the frozen profiles (configs/thesis/) keep
+    // the positional comparison: whether the dissertation system compared
+    // features at that step is not established.
+    bool features_by_name = false;
     // Correspondence threshold (px): a cluster within this distance of a file's
     // centroid is the same object; beyond 2× a new file is created. Derived in
     // the thesis from the typical activation-cluster radius / local-max window.

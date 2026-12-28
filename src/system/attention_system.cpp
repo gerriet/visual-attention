@@ -60,8 +60,8 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
   reject_unknown_keys(
       files,
       {"correspondence", "feature_tolerance", "feature_gate", "merge_resolve_frames", "correspondence_radius",
-       "max_inactive_age", "motion_prediction", "appearance_matching", "appearance_weight", "persistent_identity",
-       "reid_colour_gate", "reid_colour_veto", "gate_growth"},
+       "features_by_name", "max_inactive_age", "motion_prediction", "appearance_matching", "appearance_weight",
+       "persistent_identity", "reid_colour_gate", "reid_colour_veto", "gate_growth"},
       "attention_system.object_files");
   ObjectFileStore::Config& store = cfg.object_store;
   if (files["correspondence"])
@@ -77,6 +77,7 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
   read_param(files, "feature_tolerance", store.feature_tolerance);
   read_param(files, "feature_gate", store.feature_gate);
   read_param(files, "merge_resolve_frames", store.merge_resolve_frames);
+  read_param(files, "features_by_name", store.features_by_name);
   read_param(files, "correspondence_radius", store.correspondence_radius);
   read_param(files, "max_inactive_age", store.max_inactive_age);
   read_param(files, "motion_prediction", store.motion_prediction);
@@ -241,6 +242,17 @@ std::vector<Cluster> AttentionSystem::proto_objects(const cv::Mat& region, const
   return objects;
 }
 
+std::vector<std::string> AttentionSystem::feature_names() const
+{
+  std::vector<std::string> names;
+  names.reserve(pipeline_.get_features().size());
+  for (const auto& feature : pipeline_.get_features())
+  {
+    names.push_back(feature.name);
+  }
+  return names;
+}
+
 std::vector<float> AttentionSystem::feature_means(const cv::Mat& region) const
 {
   std::vector<float> means;
@@ -303,6 +315,7 @@ std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
   }
   const cv::Mat& image = pipeline_.get_frame().image;
   const bool have_image = !image.empty() && image.size() == saliency.size();
+  const std::vector<std::string> names = feature_names();
   for (const auto& active : field->track(saliency, field_activity_))
   {
     Cluster cluster;
@@ -321,6 +334,7 @@ std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
       cluster.appearance = mean_colour(image(box), mask_in_box);
     }
     cluster.features = feature_means(mask_in_box, box, saliency.size());
+    cluster.feature_names = names;
     clusters.push_back(cluster);
   }
   return clusters;
@@ -365,6 +379,7 @@ std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency, const cv:
   const bool have_image = !image.empty() && image.size() == saliency.size();
   const bool proto = config_.proto_objects && have_image && image.depth() == CV_8U;
   const cv::Vec3f ground = proto ? median_colour(image) : cv::Vec3f();
+  const std::vector<std::string> names = feature_names();
 
   cv::Mat labels, stats, centroids;
   const int num_labels = cv::connectedComponentsWithStats(mask, labels, stats, centroids, 8, CV_32S);
@@ -390,6 +405,7 @@ std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency, const cv:
       cluster.appearance = mean_colour(image(box), region_in_box);
     }
     cluster.features = feature_means(region_in_box, box, saliency.size());
+    cluster.feature_names = names;
     if (proto)
     {
       cv::Mat region = cv::Mat::zeros(saliency.size(), CV_8U); // the proto-object step wants the full-size mask

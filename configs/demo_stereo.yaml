@@ -66,3 +66,8 @@ attention_system:
   object_files:
     correspondence: thesis
     correspondence_radius: 40
+    # Compare feature means by feature name. Onset has no map on the first
+    # frame, so the list grows by one on the second; compared by position, two
+    # lists of different length are not compared at all, and the rule would
+    # match the second frame to the first on position alone.
+    features_by_name: true

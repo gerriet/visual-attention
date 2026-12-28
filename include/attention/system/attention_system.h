@@ -181,8 +181,8 @@ class AttentionSystem
    * min_cluster_size, segment_close, max_cluster_fraction, proto_objects,
    * proto_min_contrast, proto_tolerance, proto_window, and
    * object_files: { correspondence (position | thesis), feature_tolerance,
-   * feature_gate, merge_resolve_frames, correspondence_radius,
-   * max_inactive_age, motion_prediction, appearance_matching,
+   * feature_gate, merge_resolve_frames, features_by_name,
+   * correspondence_radius, max_inactive_age, motion_prediction, appearance_matching,
    * appearance_weight, persistent_identity, reid_colour_gate,
    * reid_colour_veto, gate_growth }. Absent keys keep their defaults; an
    * unknown key throws std::runtime_error (a typo must not pass silently).
@@ -263,6 +263,9 @@ class AttentionSystem
   std::vector<float> feature_means(const cv::Mat& region) const;
   // The same for a mask given only inside `box` of a `map_size` frame.
   std::vector<float> feature_means(const cv::Mat& region_in_box, const cv::Rect& box, const cv::Size& map_size) const;
+  // The instance names of this frame's feature maps, in the order of
+  // feature_means (Cluster::feature_names).
+  std::vector<std::string> feature_names() const;
 
   // The proto-object(s) under one salient cluster (see Config::proto_objects);
   // empty = background.

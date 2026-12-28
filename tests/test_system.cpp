@@ -1,12 +1,15 @@
 // M6 tests: the symbolic second stage — object files, the Exploration
 // behavior, and the AttentionSystem end to end on the motion sequence.
 
+#include "attention/config/config_loader.h"
 #include "attention/io/trace_writer.h"
 #include "attention/system/attention_system.h"
 #include "attention/system/behavior.h"
 #include "attention/system/object_file.h"
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -845,6 +848,275 @@ TEST_CASE("the position rule is unchanged by the new fields", "[system][objectfi
   const int label = label_near(store, {20, 20});
   store.update({featured(24, 20, {0.1f, 0.9f})}, 1); // features are not consulted
   CHECK(label_near(store, {24, 20}) == label);
+}
+
+// --- Features keyed by name (object_files.features_by_name). The list of
+// --- applicable features is not the same on every frame of a stream: onset has
+// --- no map on frame 0 and joins on frame 1. By position, lists of different
+// --- length are not compared at all.
+
+namespace
+{
+system::Cluster named(int x, int y, std::vector<std::string> names, std::vector<float> features)
+{
+  system::Cluster c = featured(x, y, std::move(features));
+  c.feature_names = std::move(names);
+  return c;
+}
+
+system::ObjectFileStore thesis_store_keyed(bool by_name, double radius = 8.0)
+{
+  system::ObjectFileStore::Config config;
+  config.rule = system::ObjectFileStore::Rule::Thesis;
+  config.correspondence_radius = radius;
+  config.features_by_name = by_name;
+  return system::ObjectFileStore(config);
+}
+
+const std::vector<std::string> kFrame0 = {"color", "symmetry"};
+const std::vector<std::string> kFrame1 = {"color", "symmetry", "onset"};
+} // namespace
+
+TEST_CASE("features by name: frame 1 is compared with frame 0 although onset has joined",
+          "[system][objectfile][thesis][feature-names]")
+{
+  // Two files 80 px apart, radius 25. On frame 1 one cluster lies between them,
+  // outside the radius of both and within twice the radius of both: step 2 of
+  // the rule decides, on position and features. It is nearer to the first file
+  // and looks like the second.
+  const bool by_name = GENERATE(false, true);
+  system::ObjectFileStore store = thesis_store_keyed(by_name, 25.0);
+  store.update({named(100, 100, kFrame0, {0.9f, 0.1f}), named(180, 100, kFrame0, {0.1f, 0.9f})}, 0);
+  const int near_file = label_near(store, {100, 100}, 2.0);
+  const int alike_file = label_near(store, {180, 100}, 2.0);
+  REQUIRE(near_file != 0);
+  REQUIRE(alike_file != 0);
+
+  store.update({named(135, 100, kFrame1, {0.1f, 0.9f, 0.6f})}, 1);
+  REQUIRE(store.active_files().size() == 1);
+  if (by_name)
+  {
+    // the nearer file is not the most similar one: the cluster is the other object
+    CHECK(store.active_files()[0].label == alike_file);
+  }
+  else
+  {
+    // by position nothing is compared (two means against three): the nearer file takes it
+    CHECK(store.active_files()[0].label == near_file);
+  }
+}
+
+TEST_CASE("features by name: a feature that joins in the middle of the list does not shift the others",
+          "[system][objectfile][thesis][feature-names]")
+{
+  // onset is configured between the two static features. Pairing by index
+  // would compare symmetry with onset; here that would favour the wrong file.
+  system::ObjectFileStore store = thesis_store_keyed(true, 25.0);
+  store.update({named(100, 100, kFrame0, {0.9f, 0.9f}), named(180, 100, kFrame0, {0.9f, 0.1f})}, 0);
+  const int near_file = label_near(store, {100, 100}, 2.0);
+  const int alike_file = label_near(store, {180, 100}, 2.0);
+
+  store.update({named(135, 100, {"color", "onset", "symmetry"}, {0.9f, 0.9f, 0.1f})}, 1);
+  REQUIRE(store.active_files().size() == 1);
+  CHECK(store.active_files()[0].label == alike_file);
+  CHECK(store.active_files()[0].label != near_file);
+}
+
+TEST_CASE("features by name: a file last seen on frame 0 is revived by its features",
+          "[system][objectfile][thesis][feature-names]")
+{
+  const bool by_name = GENERATE(false, true);
+  system::ObjectFileStore store = thesis_store_keyed(by_name);
+  store.update({named(20, 20, kFrame0, {0.9f, 0.1f})}, 0);
+  const int original = label_near(store, {20, 20});
+  store.update({}, 1); // gone before onset ever had a map
+  REQUIRE(store.inactive_files().size() == 1);
+
+  SECTION("the same features, somewhere else")
+  {
+    store.update({named(120, 90, kFrame1, {0.88f, 0.12f, 0.4f})}, 5);
+    if (by_name)
+    {
+      CHECK(label_near(store, {120, 90}) == original);
+      CHECK(store.inactive_files().empty());
+    }
+    else
+    {
+      CHECK(label_near(store, {120, 90}) != original); // nothing to compare by, and not at the old place
+    }
+  }
+  SECTION("other features at the old place")
+  {
+    store.update({named(20, 20, kFrame1, {0.1f, 0.9f, 0.4f})}, 5);
+    if (by_name)
+    {
+      CHECK(label_near(store, {20, 20}) != original);
+      CHECK(store.inactive_files().size() == 1);
+    }
+    else
+    {
+      CHECK(label_near(store, {20, 20}) == original); // position alone
+    }
+  }
+}
+
+TEST_CASE("features by name: a merge of two frame-0 files is resolved by features",
+          "[system][objectfile][thesis][feature-names]")
+{
+  const bool by_name = GENERATE(false, true);
+  system::ObjectFileStore store = thesis_store_keyed(by_name);
+  store.update({named(20, 20, kFrame0, {0.9f, 0.1f}), named(34, 20, kFrame0, {0.1f, 0.9f})}, 0);
+  const int a = label_near(store, {20, 20});
+  const int b = label_near(store, {34, 20});
+
+  // From frame 1 on the two clusters are one, which looks like the first
+  for (int frame = 1; frame <= 5; ++frame)
+  {
+    store.update({named(27, 20, kFrame1, {0.85f, 0.15f, 0.3f})}, frame);
+    REQUIRE(store.active_files().size() == 1);
+  }
+  const system::ObjectFile& file = store.active_files()[0];
+  CHECK(file.merged_from.empty());
+  if (by_name)
+  {
+    CHECK(file.label == a); // it was the first all along
+  }
+  else
+  {
+    // two means against three: both distances count as zero, neither predecessor continues
+    CHECK(file.label != a);
+    CHECK(file.label != b);
+  }
+}
+
+TEST_CASE("features by name: the leaky average is continued per feature", "[system][objectfile][feature-names]")
+{
+  // The rule does not matter here (position, the default): only what is stored
+  const bool by_name = GENERATE(false, true);
+  system::ObjectFileStore::Config config;
+  config.features_by_name = by_name;
+  config.leaky_alpha = 0.5f;
+  system::ObjectFileStore store(config);
+
+  store.update({named(20, 20, {"color"}, {0.8f})}, 0);
+  store.update({named(21, 20, {"onset", "color"}, {0.6f, 0.4f})}, 1);
+  REQUIRE(store.active_files().size() == 1);
+  {
+    const system::ObjectFile& file = store.active_files()[0];
+    REQUIRE(file.avg_features.size() == 2);
+    REQUIRE(file.features.size() == 2);
+    CHECK(file.feature_names == std::vector<std::string>{"onset", "color"});
+    CHECK(file.avg_features[0] == Catch::Approx(0.6f)); // new on this frame: starts at the cluster's value
+    // color: 0.5 * 0.4 + 0.5 * 0.8 by name; by position the average starts over
+    CHECK(file.avg_features[1] == Catch::Approx(by_name ? 0.6f : 0.4f));
+  }
+
+  // A feature the cluster no longer carries leaves the file; the lists stay parallel
+  store.update({named(22, 20, {"color"}, {0.2f})}, 2);
+  REQUIRE(store.active_files().size() == 1);
+  const system::ObjectFile& file = store.active_files()[0];
+  REQUIRE(file.avg_features.size() == 1);
+  CHECK(file.features.size() == 1);
+  CHECK(file.feature_names == std::vector<std::string>{"color"});
+  CHECK(file.avg_features[0] == Catch::Approx(by_name ? 0.4f : 0.2f)); // 0.5 * 0.2 + 0.5 * 0.6 by name
+}
+
+TEST_CASE("features by name: without a common feature position decides, as before",
+          "[system][objectfile][thesis][feature-names]")
+{
+  system::ObjectFileStore store = thesis_store_keyed(true, 25.0);
+
+  SECTION("clusters without names are compared by position")
+  {
+    // equal lengths: the positional comparison, and it tells the files apart
+    store.update({featured(100, 100, {0.9f, 0.1f}), featured(180, 100, {0.1f, 0.9f})}, 0);
+    const int alike_file = label_near(store, {180, 100}, 2.0);
+    store.update({featured(135, 100, {0.1f, 0.9f})}, 1);
+    REQUIRE(store.active_files().size() == 1);
+    CHECK(store.active_files()[0].label == alike_file);
+  }
+  SECTION("no feature in common: the nearer file takes the cluster")
+  {
+    store.update({named(100, 100, kFrame0, {0.9f, 0.1f}), named(180, 100, kFrame0, {0.1f, 0.9f})}, 0);
+    const int near_file = label_near(store, {100, 100}, 2.0);
+    store.update({named(135, 100, {"depth", "onset"}, {0.1f, 0.9f})}, 1);
+    REQUIRE(store.active_files().size() == 1);
+    CHECK(store.active_files()[0].label == near_file);
+  }
+}
+
+TEST_CASE("features by name: object files carry the names of the frame's feature maps",
+          "[system][objectfile][feature-names]")
+{
+  // End to end on the motion sequence with an onset feature: on frame 0 onset
+  // has no map, from frame 1 on it is in the list.
+  const fs::path dir = fs::path(ATTENTION_SOURCE_DIR) / "data" / "test_images" / "motion_seq";
+  std::vector<std::string> frames = {(dir / "f00.png").string(), (dir / "f01.png").string()};
+  pipeline::ImageListSource source(frames);
+
+  system::AttentionSystem::Config cfg;
+  cfg.pipeline.features.emplace_back("onset");
+  system::AttentionSystem sys(cfg);
+
+  std::vector<std::vector<std::string>> names_per_frame;
+  sys.process_stream(source,
+                     [&](system::AttentionSystem& s)
+                     {
+                       std::vector<std::string> names;
+                       for (const auto& feature : s.pipeline().get_features())
+                       {
+                         names.push_back(feature.name);
+                       }
+                       for (const auto& file : s.object_store().active_files())
+                       {
+                         INFO("file " << file.label);
+                         CHECK(file.feature_names == names);
+                         CHECK(file.features.size() == names.size());
+                         CHECK(file.avg_features.size() == names.size());
+                       }
+                       CHECK_FALSE(s.object_store().active_files().empty());
+                       names_per_frame.push_back(names);
+                     });
+
+  REQUIRE(names_per_frame.size() == 2);
+  const auto has_onset = [](const std::vector<std::string>& names)
+  { return std::find(names.begin(), names.end(), "onset") != names.end(); };
+  CHECK_FALSE(has_onset(names_per_frame[0]));
+  CHECK(has_onset(names_per_frame[1]));
+  CHECK(names_per_frame[1].size() == names_per_frame[0].size() + 1);
+}
+
+TEST_CASE("features by name: off by default and in every thesis profile, on in the stereo demonstration",
+          "[system][config][thesis-track][feature-names]")
+{
+  system::AttentionSystem::Config cfg;
+  CHECK_FALSE(cfg.object_store.features_by_name);
+  system::AttentionSystem::apply_config_yaml("object_files:\n  features_by_name: true\n", cfg);
+  CHECK(cfg.object_store.features_by_name);
+
+  // The frozen profiles keep the positional comparison (docs/adr/0005)
+  const fs::path configs = fs::path(ATTENTION_SOURCE_DIR) / "configs";
+  int profiles = 0;
+  for (const auto& entry : fs::directory_iterator(configs / "thesis"))
+  {
+    if (entry.path().extension() != ".yaml")
+    {
+      continue;
+    }
+    ++profiles;
+    INFO("config: " << entry.path().filename().string());
+    const auto loaded = config::ConfigLoader::load(entry.path().string());
+    system::AttentionSystem::Config thesis;
+    system::AttentionSystem::apply_config_yaml(loaded.attention_system_yaml, thesis);
+    CHECK_FALSE(thesis.object_store.features_by_name);
+  }
+  CHECK(profiles >= 3);
+
+  const auto demo = config::ConfigLoader::load((configs / "demo_stereo.yaml").string());
+  system::AttentionSystem::Config stereo;
+  system::AttentionSystem::apply_config_yaml(demo.attention_system_yaml, stereo);
+  CHECK(stereo.object_store.rule == system::ObjectFileStore::Rule::Thesis);
+  CHECK(stereo.object_store.features_by_name);
 }
 
 TEST_CASE("attention_system config: cluster source and correspondence rule", "[system][config][thesis]")
