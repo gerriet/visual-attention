@@ -102,6 +102,11 @@ eval/top_down_weights.py --confirm --factor <t> --with-prior    # report here
 `--tune` scores on training trials *held out from weight learning*; `--confirm`
 scores on the validation split, once, with `t` already fixed.
 
+Both commands take `--config`. Without it they run the binary's default profile,
+the five fused channels of Result 1. Results 2 and 3 are on the split channels
+and need `--config configs/split_channels.yaml`; the full commands are under
+"Reproducing".
+
 ### Qualitative check, before any number
 
 The learned weights are legible, which is the first evidence that the rule picks
@@ -272,9 +277,10 @@ found, and it was not what it set out to look for.
 
 ## Result 3 — the confirmatory run: H8 is not supported
 
-*Validation split, untouched until this run. n = 150 trials, t = 1.0 (fixed
-beforehand on the development split), weights learned from 10 training images
-per category, cap 10.*
+*Validation split, untouched until this run. Profile
+`configs/split_channels.yaml`, n = 150 trials, t = 1.0 (fixed beforehand on the
+development split), weights learned from 10 training images per category,
+cap 10.*
 
 | arm | mean ftt | found@10 | paired Δ vs bottom-up |
 |---|---|---|---|
@@ -359,9 +365,18 @@ for H6" is for, and that remains open.
 
 ```bash
 cmake --build build -j
+# Result 1, the five fused channels of the default profile:
 eval/top_down_weights.py --tune --examples 10 --limit 100
-eval/top_down_weights.py --confirm --factor <chosen t> --with-prior --limit 150
+# Result 3, the confirmatory run:
+eval/top_down_weights.py --confirm --config configs/split_channels.yaml \
+    --factor 1.0 --with-prior --examples 10 --limit 150 --cap 10
 ```
+
+The confirmatory command printed here until 2026-12-28 had no `--config`, and
+the run's outputs do not record the profile. The author confirmed on that day
+that the run reported as Result 3 used `configs/split_channels.yaml` with the
+parameters above. Result 2 is the development run on the same profile
+(`--tune --config configs/split_channels.yaml`, n = 100).
 
 The weight vectors land in `results/top_down_weights*/weights_<category>.yaml`
 and in `summary.json` beside the scores.
