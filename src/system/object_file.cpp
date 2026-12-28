@@ -102,6 +102,98 @@ int LabelMemory::best_count() const
   return best.empty() ? 0 : votes.at(best).count;
 }
 
+namespace
+{
+// How far apart two lists of feature means are (L2), and on how many entries
+// that rests. With nothing in common the distance is 0: the feature criterion
+// is then vacuous.
+struct FeatureMatch
+{
+  double distance = 0.0;
+  int common = 0;
+};
+
+// By position: lists of the same length are compared entry by entry; empty
+// lists and lists of different length have nothing in common.
+FeatureMatch match_by_position(const std::vector<float>& a, const std::vector<float>& b)
+{
+  FeatureMatch match;
+  if (a.empty() || a.size() != b.size())
+  {
+    return match;
+  }
+  double sum = 0.0;
+  for (size_t i = 0; i < a.size(); ++i)
+  {
+    const double d = a[i] - b[i];
+    sum += d * d;
+  }
+  match.distance = std::sqrt(sum);
+  match.common = static_cast<int>(a.size());
+  return match;
+}
+
+// Where `name` stands in `names`, or -1. Names are unique within a list (they
+// key the fusion weights); a repeated one is taken at its first place.
+int index_of(const std::vector<std::string>& names, const std::string& name)
+{
+  const auto it = std::find(names.begin(), names.end(), name);
+  return it == names.end() ? -1 : static_cast<int>(it - names.begin());
+}
+
+// By name: every feature both lists carry, wherever it stands in either.
+// Precondition: each list has one name per value.
+FeatureMatch match_by_name(const std::vector<float>& a, const std::vector<std::string>& a_names,
+                           const std::vector<float>& b, const std::vector<std::string>& b_names)
+{
+  FeatureMatch match;
+  double sum = 0.0;
+  for (size_t i = 0; i < a.size(); ++i)
+  {
+    const int j = index_of(b_names, a_names[i]);
+    if (j < 0)
+    {
+      continue;
+    }
+    const double d = a[i] - b[static_cast<size_t>(j)];
+    sum += d * d;
+    ++match.common;
+  }
+  match.distance = std::sqrt(sum);
+  return match;
+}
+
+// Whether a list of means has a name for each of its values.
+bool is_named(const std::vector<float>& values, const std::vector<std::string>& names)
+{
+  return !values.empty() && names.size() == values.size();
+}
+
+// Config::features_by_name: by name where both sides have names, by position
+// otherwise (clusters from a source without names, or the option off).
+FeatureMatch match_features(bool by_name, const std::vector<float>& a, const std::vector<std::string>& a_names,
+                            const std::vector<float>& b, const std::vector<std::string>& b_names)
+{
+  if (by_name && is_named(a, a_names) && is_named(b, b_names))
+  {
+    return match_by_name(a, a_names, b, b_names);
+  }
+  return match_by_position(a, b);
+}
+
+// A file's remembered (leaky-averaged) means against a cluster's, or against
+// another file's.
+FeatureMatch match_features(bool by_name, const ObjectFile& file, const Cluster& cluster)
+{
+  return match_features(by_name, file.avg_features, file.feature_names, cluster.features, cluster.feature_names);
+}
+
+FeatureMatch match_features(bool by_name, const ObjectFile& file, const ObjectFile& other)
+{
+  return match_features(by_name, file.avg_features, file.feature_names, other.avg_features, other.feature_names);
+}
+} // namespace
+
 ObjectFileStore::ObjectFileStore(const Config& config) : config_(config) {}
 
 ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame)
@@ -121,6 +213,7 @@ ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame)
   file.appearance = cluster.appearance;
   file.features = cluster.features;
   file.avg_features = cluster.features;
+  file.feature_names = cluster.feature_names;
   file.centroid_exact = cluster.centroid_exact;
   return file;
 }
@@ -136,9 +229,24 @@ void ObjectFileStore::update_file(ObjectFile& file, const Cluster& cluster, int 
   file.appearance = 0.5f * cluster.appearance + 0.5f * file.appearance; // stabilize the descriptor
   file.centroid_exact = cluster.centroid_exact;
   file.features = cluster.features;
-  if (file.avg_features.size() != cluster.features.size())
+  if (config_.features_by_name && is_named(file.avg_features, file.feature_names) &&
+      is_named(cluster.features, cluster.feature_names))
   {
-    file.avg_features = cluster.features;
+    // Each feature continues its own average, whatever joined or left the list
+    // (file.feature_names are still those of the previous update here).
+    std::vector<float> averaged(cluster.features.size());
+    for (size_t i = 0; i < cluster.features.size(); ++i)
+    {
+      const int j = index_of(file.feature_names, cluster.feature_names[i]);
+      averaged[i] = j < 0 ? cluster.features[i]
+                          : config_.leaky_alpha * cluster.features[i] +
+                                (1.0f - config_.leaky_alpha) * file.avg_features[static_cast<size_t>(j)];
+    }
+    file.avg_features = std::move(averaged);
+  }
+  else if (file.avg_features.size() != cluster.features.size())
+  {
+    file.avg_features = cluster.features; // by position a changed list cannot be continued: start over
   }
   else
   {
@@ -148,6 +256,7 @@ void ObjectFileStore::update_file(ObjectFile& file, const Cluster& cluster, int 
           config_.leaky_alpha * cluster.features[i] + (1.0f - config_.leaky_alpha) * file.avg_features[i];
     }
   }
+  file.feature_names = cluster.feature_names;
   file.last_seen_frame = frame;
   file.active = true;
   extend_trajectory(file, cluster.centroid, frame);
@@ -170,23 +279,6 @@ double position_distance(const ObjectFile& file, const Cluster& cluster)
 {
   return cv::norm(cv::Point2d(file.centroid.x, file.centroid.y) - cv::Point2d(cluster.centroid.x, cluster.centroid.y));
 }
-
-// L2 over the feature means; 0 when either side has none (the criterion is
-// then vacuous and position decides).
-double feature_distance(const std::vector<float>& file_features, const std::vector<float>& cluster_features)
-{
-  if (file_features.empty() || file_features.size() != cluster_features.size())
-  {
-    return 0.0;
-  }
-  double sum = 0.0;
-  for (size_t i = 0; i < file_features.size(); ++i)
-  {
-    const double d = file_features[i] - cluster_features[i];
-    sum += d * d;
-  }
-  return std::sqrt(sum);
-}
 } // namespace
 
 void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int frame)
@@ -194,6 +286,7 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
   const int nf = static_cast<int>(active_.size());
   const int nc = static_cast<int>(clusters.size());
   const double radius = config_.correspondence_radius;
+  const bool by_name = config_.features_by_name;
   std::vector<int> file_to_cluster(nf, -1);
   std::vector<int> cluster_to_file(nc, -1);
 
@@ -241,7 +334,9 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
 
   // 2. The rest: a cluster gets the file that is minimal on both criteria —
   //    position and feature distance — within twice the radius. Two clusters
-  //    that want the same file: the nearer one has it.
+  //    that want the same file: the nearer one has it. A file with nothing to
+  //    compare counts as distance 0 by position; by name it takes no part in
+  //    the feature criterion, and as the nearest it is accepted on position.
   struct Proposal
   {
     double distance;
@@ -269,15 +364,23 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
       {
         continue;
       }
-      min_feature = std::min(min_feature, feature_distance(active_[f].avg_features, clusters[c].features));
+      const FeatureMatch match = match_features(by_name, active_[f], clusters[c]);
+      if (match.common > 0 || !by_name)
+      {
+        min_feature = std::min(min_feature, match.distance);
+      }
       if (d < nearest_d)
       {
         nearest_d = d;
         nearest = f;
       }
     }
-    if (nearest != -1 && feature_distance(active_[nearest].avg_features, clusters[c].features) <=
-                             min_feature + config_.feature_tolerance)
+    if (nearest == -1)
+    {
+      continue;
+    }
+    const FeatureMatch match = match_features(by_name, active_[nearest], clusters[c]);
+    if ((by_name && match.common == 0) || match.distance <= min_feature + config_.feature_tolerance)
     {
       proposals.push_back({nearest_d, nearest, c});
     }
@@ -387,15 +490,21 @@ void ObjectFileStore::resolve_merges(int frame)
     {
       continue; // a predecessor is gone, or there is nothing to compare: the file stays new
     }
-    const double d0 = feature_distance(inactive_[index[0]].avg_features, file.avg_features);
-    const double d1 = feature_distance(inactive_[index[1]].avg_features, file.avg_features);
+    const FeatureMatch m0 = match_features(config_.features_by_name, inactive_[index[0]], file);
+    const FeatureMatch m1 = match_features(config_.features_by_name, inactive_[index[1]], file);
+    const double d0 = m0.distance;
+    const double d1 = m1.distance;
+    // By name, a predecessor that shares no feature with the file cannot be
+    // told from the other: neither continues. (By position such a predecessor
+    // counts as distance 0.)
+    const bool decidable = !config_.features_by_name || (m0.common > 0 && m1.common > 0);
     // "Unambiguous": the difference to one is less than half that to the other
     int winner = -1;
-    if (d0 < 0.5 * d1)
+    if (decidable && d0 < 0.5 * d1)
     {
       winner = 0;
     }
-    else if (d1 < 0.5 * d0)
+    else if (decidable && d1 < 0.5 * d0)
     {
       winner = 1;
     }
@@ -420,6 +529,7 @@ void ObjectFileStore::resolve_merges(int frame)
     continued.avg_saliency = file.avg_saliency;
     continued.features = file.features;
     continued.avg_features = file.avg_features;
+    continued.feature_names = file.feature_names;
     continued.appearance = file.appearance;
     continued.last_seen_frame = file.last_seen_frame;
     continued.last_selected_frame = std::max(continued.last_selected_frame, file.last_selected_frame);
@@ -452,8 +562,8 @@ int ObjectFileStore::thesis_inactive(const Cluster& cluster) const
       continue; // its fate is decided when the merge is resolved
     }
     const double d = position_distance(file, cluster);
-    const bool comparable = !file.avg_features.empty() && file.avg_features.size() == cluster.features.size();
-    if (!comparable)
+    const FeatureMatch match = match_features(config_.features_by_name, file, cluster);
+    if (match.common == 0)
     {
       // Nothing to compare by: only a file that was last seen here qualifies
       if (d < config_.correspondence_radius && best_feature == std::numeric_limits<double>::max() && d < best_distance)
@@ -463,7 +573,7 @@ int ObjectFileStore::thesis_inactive(const Cluster& cluster) const
       }
       continue;
     }
-    const double fd = feature_distance(file.avg_features, cluster.features);
+    const double fd = match.distance;
     if (fd >= config_.feature_gate)
     {
       continue;

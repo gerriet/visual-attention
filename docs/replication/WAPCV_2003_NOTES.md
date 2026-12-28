@@ -150,6 +150,21 @@ thesis`; finding E → `attention_system.cluster_source: field` and
 (`docs/DYNAMIC_IOR_STUDY.md`, "The thesis's own chain"). The section below is the
 plan as it stood before.
 
+*Added 2026-12-28: one step of `correspondence: thesis` compares no features.*
+An onset feature has no map on the first frame of a stream, so the list of
+feature means of a cluster is one entry longer from the second frame on. The
+rule compares the lists by position and does not compare lists of different
+length. Between frame 0 and frame 1 it therefore decides on position alone; a
+file last seen on frame 0 is revived only at its old place; and a cluster that
+swallows two frame-0 files is not resolved to either of them. The frozen
+profiles (`configs/thesis/attend_field*.yaml`) keep this behaviour. Whether the
+dissertation system compared features at that step is not established: the
+surviving sources do not contain the second stage, and the author could not
+tell (2026-12-28). On the modern track `object_files.features_by_name: true`
+compares the feature means by name over the features both sides carry
+(`ObjectFileStore::Config` in `include/attention/system/object_file.h`); it is
+off by default and set in `configs/demo_stereo.yaml`.
+
 ## 4 · What follows (as planned)
 
 Documentation (done with this note): the paper draft no longer says the claim
