@@ -4,18 +4,21 @@ Writes three 320x240 frames (flat grey; grey with +-1 grey level of noise; the
 noise frame with one saturated disk), runs the pipeline on each with several
 profiles and prints the number of fixations and their saliency values.
 
-usage (from the repository root, after building):
-    eval/.venv/bin/python docs/review-2026-12/appendix/scripts/core1_noise_frames.py [out_dir]
+Run it from the repository root after building: it calls build/attention and
+reads configs/ relative to the working directory.
 """
+import argparse
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-out = Path(sys.argv[1] if len(sys.argv) > 1 else "results/review-2026-12/core1")
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("out_dir", type=Path, nargs="?", default=Path("results/review-2026-12/core1"),
+                    help="where the frames and the result files go (default: %(default)s)")
+out = parser.parse_args().out_dir
 out.mkdir(parents=True, exist_ok=True)
 
 rng = np.random.default_rng(0)

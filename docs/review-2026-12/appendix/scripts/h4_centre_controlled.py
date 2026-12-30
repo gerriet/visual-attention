@@ -14,9 +14,8 @@ prior. This script scores, per MIT1003 stimulus:
 
 with NSS, AUC-Judd (repo implementations) and shuffled AUC. Fixations are the
 dataset's *_fixPts.jpg points (Judd et al. drop the initial fixation there).
-
-usage: h4_centre_controlled.py <repo> <n_stimuli (0 = all)> <out.json> [workers]
 """
+import argparse
 import json
 import os
 import random
@@ -28,10 +27,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-repo = Path(sys.argv[1]).resolve()
-n_stim = int(sys.argv[2])
-out_path = sys.argv[3]
-workers = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("repo", type=Path,
+                    help="repository root, built; the script changes into it and uses build/attention")
+parser.add_argument("n_stimuli", type=int, help="number of MIT1003 stimuli from the seeded shuffle; 0 takes all")
+parser.add_argument("out", metavar="out.json", help="result file to write")
+parser.add_argument("workers", type=int, nargs="?", default=4,
+                    help="stimuli scored in parallel (default: 4)")
+args = parser.parse_args()
+repo = args.repo.resolve()
+n_stim = args.n_stimuli
+out_path = args.out
+workers = args.workers
 os.chdir(repo)
 sys.path.insert(0, str(repo / "eval"))
 import scanpath_vs_human as svh  # noqa: E402

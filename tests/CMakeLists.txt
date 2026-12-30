@@ -272,6 +272,16 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME help_visualize_demo
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/visualize_demo.py --help)
         set_tests_properties(help_visualize_demo PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        # The check scripts of the December 2026 review
+        # (docs/review-2026-12/appendix): --help imports numpy and PIL, hence
+        # the venv. No smoke run: three of them need MIT1003, and all four
+        # only reproduce figures that the review's documents quote.
+        foreach(script check_first_fixation core1_noise_frames h4_centre_controlled h4_drop_first)
+            add_test(NAME help_${script}
+                COMMAND ${EVAL_PYTHON}
+                        ${CMAKE_SOURCE_DIR}/docs/review-2026-12/appendix/scripts/${script}.py --help)
+            set_tests_properties(help_${script} PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        endforeach()
         add_test(NAME help_replication
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py --help)
         set_tests_properties(help_replication PROPERTIES PASS_REGULAR_EXPRESSION "usage")

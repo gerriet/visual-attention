@@ -4,14 +4,21 @@ For N MIT1003 stimuli, extract per-observer scanpaths with the repo's own adapte
 report, by fixation ordinal, the distance from the image centre (normalised by the
 half-diagonal) and the fraction within 10% of the half-diagonal.
 """
+import argparse
 import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-repo = Path(sys.argv[1])
-n_stim = int(sys.argv[2]) if len(sys.argv) > 2 else 40
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("repo", type=Path,
+                    help="repository root; its eval/ directory provides the MIT1003 adapter")
+parser.add_argument("n_stimuli", type=int, nargs="?", default=40,
+                    help="number of stimuli to sample, seeded (default: 40)")
+args = parser.parse_args()
+repo = args.repo
+n_stim = args.n_stimuli
 sys.path.insert(0, str(repo / "eval"))
 from datasets import mit1003  # noqa: E402
 
