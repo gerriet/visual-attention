@@ -7,9 +7,9 @@ the replication track (`configs/thesis/*`, `tests/golden/*`) changed.*
 *Added to `main` on 2026-12-27 as the record behind the H4 row of
 [STATUS.md](STATUS.md). The text is taken from the December 2026 audit of this
 repository, written by the AI agent that ran the analyses ("I" is that agent).
-The three scripts named under "Reproduce" are on the branch
-`review/2026-12-audit`, which is not part of `main` and was unpublished at the
-time of writing; the files under `results/` are not in the repository.*
+The three scripts named under "Reproduce" are in
+`docs/review-2026-12/appendix/scripts/`; the files under `results/` are not in
+the repository.*
 
 **H4** has two clauses: (i) the model's scanpaths land above random and above
 a centre baseline, toward the human ceiling; (ii) the second stage's ordering

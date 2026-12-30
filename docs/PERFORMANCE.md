@@ -4,9 +4,10 @@ This document describes performance measurement, analysis, and optimization tech
 
 > **Note:** the sections up to "Conclusion" document the Phase-1 (2025)
 > optimization pass over the original five-feature pipeline. For measured
-> numbers on the current v2 pipeline (profiles, neural-field selection, live
-> streaming), see [Current performance (v2)](#current-performance-v2-2026-07)
-> at the end.
+> numbers on the current pipeline see
+> [Current performance (2026-12)](#current-performance-2026-12) at the end;
+> the section before it has the figures of 2026-07, including the live
+> demonstrator's.
 
 ## Performance Measurement
 
@@ -423,6 +424,9 @@ allocation); streaming numbers are steady-state wall clock per frame over a
 
 ### Known gap: untimed per-frame work (M8 tuning)
 
+*Resolved in December 2026; see the next section. The text below is kept as it
+was written.*
+
 The per-stage timers (`pipeline.get_timing()`) account for only ~23 ms of the
 ~155 ms live frame at processing size 480. The remainder lives in stages the
 timing struct does not cover:
@@ -438,3 +442,57 @@ yet — it currently requires processing size ≈120. The first candidates are
 caching Gabor banks across frames (they depend only on parameters, not frame
 content) and extending the timing struct to cover the untimed stages so the
 gap is visible per run.
+
+## Current performance (2026-12)
+
+Measured on 2026-12-29 on `main` (`98e0802`), Release build, on an idle Apple
+Silicon machine with 18 cores (6 fast, 12 slower), with `build/bench_pipeline`.
+Milliseconds per frame in steady state after warm-up, median over five
+processes; the five agree within 0.8 ms in every cell. Stills are
+`data/samples/images/fruits.jpg` resized; the video is
+`data/samples/video/vtest.avi`. No image is written. "OpenCV on one thread"
+pins OpenCV and OpenMP; the features still run on a thread each, which is why
+CPU time exceeds wall time there.
+
+| Profile | Input | Wall, OpenCV on one thread | CPU, same | Wall, all 18 cores | CPU, same |
+|---|---|---|---|---|---|
+| default | 640×480 still | 36 | 41 | 15.7 | 97 |
+| default | `vtest.avi`, 768×576 | 30 | 34 | 7.9 | 91 |
+| modern | 640×480 still | 32 | 37 | 10.7 | 83 |
+| modern | `vtest.avi`, 768×576 | 32 | 35 | 10.3 | 82 |
+| attend, with second stage | `vtest.avi`, 768×576 | 30 | 35 | 7.8 | 88 |
+| default | 1920×1080 still | 45 | 69 | 21 | 188 |
+| attend, with second stage | 1920×1080 still | 49 | 66 | 24 | 123 |
+
+Before the December work the same cases took 67 to 90 ms at 640×480 and
+768×576 and 147 to 192 ms at 1080p, with no gain from more cores. What was
+changed, how it was measured and what was checked is in
+[PERFORMANCE_2026-12.md](PERFORMANCE_2026-12.md). What follows from it here:
+
+- **Symmetry sets the first-stage latency, not the number of features.** It is
+  about 26 of the 30 ms with OpenCV on one thread, and it works at a fixed
+  size, so the frame size hardly matters until the features that scale with
+  pixels catch up at 1080p.
+- **More cores buy latency, not throughput.** The frame takes a quarter to a
+  half of the wall time and two to three times the CPU time.
+- **The untimed work of the previous section is named and timed.** It was the
+  Gabor banks and the second stage. `PipelineTiming::ns` and
+  `AttentionSystem::second_stage_timing()` cover them, and both were reduced:
+  the bank skips the pyramid levels no feature reads, and the second stage
+  takes its means inside each cluster's bounding box. "Caching Gabor banks
+  across frames" is withdrawn as a candidate: the responses depend on the
+  image, and only the kernels can be cached.
+- **First-stage output is bit-reproducible only with OpenCV on one thread.**
+  The onset map differs by one unit in the last place between two all-core
+  runs of one binary. No fixation changes in any test, but a regression check
+  that compares hashes has to pin the thread count.
+- **Not re-measured:** the `--live` figures of the previous section, and with
+  them the M8 target of 25 frames per second at VGA processing size.
+
+For scale, from the gated-recognition study: a full-frame pass of the HOG
+person detector on `vtest.avi` takes 9 to 13 ms, about what the whole
+controller now takes on all cores ([STATUS.md](STATUS.md), H2).
+
+Re-measure with `tools/bench_all.py` (`--help` lists the suites). Open items,
+ranked, and the measured ceilings for foveated, multi-rate and tile-wise
+computation are at the end of `PERFORMANCE_2026-12.md`.

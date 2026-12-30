@@ -22,6 +22,27 @@ a list of what was not searched, are in the appendix:
 [09 (verification and corrections)](appendix/09_lit_verification_and_gaps.md).
 Where 09 corrects 07 or 08, this document follows 09.
 
+**Second check, 2026-12-28.** Three days after the survey, 68 claims from 25 of the
+sources below were opened again on their primary pages, with the same kind of
+tool and the same limit: a summary of the page was read, not the PDF. Most
+stood. The text was changed in these places:
+
+- *Corrected.* SVCBench's best score on unique-identity counting is 37.8, not
+  36.5. ScanDy found that space-based inhibition makes inspections rise too
+  fast, not that it makes them too short. The caveat of Memory for Attention
+  was misstated. DeepGaze3.5-VL's +46% is against a DeepGaze III with a matched
+  backbone. ZoomEye's figures are in its abstract and could not be matched to
+  its table.
+- *Tightened*, where the page supports less than the sentence said:
+  SimpleStream's 13 baselines, what ObjectStream caches, re-identification on
+  TOC-Bench, the videos and the best case of Perceive What Matters, the radar
+  paper, the authorship of the AdaptiveNN follow-up, why ScanDy left videos
+  out, and the second pair of latency figures in the SpiNNaker paper.
+- *Upgraded.* The DeepEyes figures, tagged [S], were found on the primary page.
+
+None of these changes a conclusion of this document. The [S] claims other than
+DeepEyes and DHF1K were not opened again.
+
 ## The short version
 
 1. **Hand-built low-level channels cannot be the claim.** The literature and the
@@ -42,9 +63,8 @@ Where 09 corrects 07 or 08, this document follows 09.
 
 ## What this review's own experiments add
 
-The survey above was written before the experiments of
-[EXPERIMENTS.md](EXPERIMENTS.md) and [OPPORTUNITIES.md](OPPORTUNITIES.md) had
-run. They sharpen three of its points.
+The survey above was written before the review's experiments had run (their
+write-ups are listed in [README.md](README.md)). They sharpen three of its points.
 
 - **Point 2 holds for binding, not for placement.** Remembering recognition
   results on object files was worth about ten times the knowledge per call in
@@ -65,11 +85,11 @@ run. They sharpen three of its points.
 
 | Arena | State of the art | Why not |
 |---|---|---|
-| Fixation prediction on stills (MIT1003, MIT300) | DeepGaze3.5-VL: 2.18 bits information gain on MIT1003, +46% over DeepGaze III; a per-fixation likelihood conditioned on the scanpath so far [V] | Semantics come from a pretrained VLM. The thesis map carries far less. See the centre-controlled measurement in [EXPERIMENTS.md](EXPERIMENTS.md) |
-| Video saliency (DHF1K) | AUC-J about 0.92 [S]; moves 1–2% a year | Saturated; learned |
+| Fixation prediction on stills (MIT1003, MIT300) | DeepGaze3.5-VL: 2.18 bits information gain on MIT1003, +46% over a DeepGaze III with a matched backbone; a per-fixation likelihood conditioned on the scanpath so far [V] | Semantics come from a pretrained VLM. The thesis map carries far less. See the centre-controlled measurement in [`docs/H4_CENTRE_BIAS.md`](../H4_CENTRE_BIAS.md) |
+| Video saliency (DHF1K) | AUC-J about 0.92 [S; 0.922 at the top of the benchmark's leaderboard on 2026-12-28]; moves 1–2% a year | Saturated; learned |
 | V\*Bench accuracy | 96.9% (two models tied), 14 models listed, 11 self-reported, 191 questions [V] | Saturated; the top is within noise |
 | Target guidance from hand-built channels | Project's own H8 and H5 results; attention-based croppers | Learned guidance must supply the target prior |
-| Trained zoom agents (DeepEyes class) on accuracy | HR-Bench 4K/8K 75.1 / 72.6 [S] | Trained end to end |
+| Trained zoom agents (DeepEyes class) on accuracy | HR-Bench 4K/8K 75.1 / 72.6 [S; found in the paper's table in the second check, arXiv 2505.14362] | Trained end to end |
 | Multi-object tracking accuracy (DanceTrack HOTA 71–76 [S]) | Learned re-identification | The field tracker has no learned appearance model and no tracking score |
 | Token pruning at moderate ratios on general VQA | Random selection is a strong baseline; deep-layer pruners are no better than random [V for 2512.07580] | Nothing to gain. Note the correction: the claim "uniform downsampling beats attention pruners" was **not** found in the cited papers; what they show is that random selection is hard to beat |
 
@@ -85,7 +105,7 @@ transient changes. Reported on Qwen2.5-VL-7B: OVO-Bench real-time perception
 63.3 → 73.3, time to first token 13.4 → 6.7 s, peak memory 40.5 → 19.9 GB, and
 82.5% of visual tokens discarded offline. Code is released.
 
-What it leaves open: it caches raw visual tokens and stores no verdicts. It has
+What it leaves open: it caches visual tokens per track and stores no verdicts. It has
 no explicit re-send policy with a cost model. It does not compare against the
 four-frame baseline below. It reports no identity-specific benchmark.
 
@@ -97,7 +117,8 @@ itself. The contribution would have to be cost and change-triggered re-sending.
 
 **SimpleStream** (arXiv 2604.02317) [V]: the last four frames given to an
 off-the-shelf model score 67.7 on OVO-Bench (average) and 80.59 on
-StreamingBench, matching or beating 13 published streaming models. The authors'
+StreamingBench, in a comparison with 13 offline and online video-language
+baselines that, by the authors' account, it matches or beats. The authors'
 conclusion is that a memory module counts as progress only if it beats this
 under the same protocol. Any H7 claim on a public streaming benchmark has to
 clear this baseline. (The 67.7 is an average over subsets; it is not comparable
@@ -123,7 +144,7 @@ that works is the VLM's own question-to-image attention.
 | ViCrop (arXiv 2502.17422, ICLR 2025) [V] | Models attend to the right region even when they answer wrong; training-free crops from attention or gradient maps improve two models on seven benchmarks |
 | Look Again, Then Trust (arXiv 2612.05322) [V] | Answer at low resolution, then append the attended region's full-resolution tokens to the same cache: 0.45× the full-image time. It stays **below** full-image accuracy on HR-Bench (7B model: 66.4 against 71.0 on 4K) and **ties** a ViCrop-style crop at matched time, with about half the visual tokens |
 | HiVES (arXiv 2612.09681) [V] | Training-free recursive search guided by the model's own attention; the abstract gives no numbers |
-| ZoomEye (arXiv 2411.16044) [V] | Tree search over zoomed regions, +15.7 / +17.7 points on HR-Bench for an 8B model |
+| ZoomEye (arXiv 2411.16044) [V, abstract] | Tree search over zoomed regions. The abstract gives +15.7% and +17.7% on HR-Bench for an 8B model. The second check could not match these to the paper's table (there +9.1 on 4K and +16.3 on 8K overall), so the size is uncertain |
 
 This slot is crowded and the realistic outcome is a tie. The part the controller
 could add is sequencing several foveae with inhibition of return and a stopping
@@ -134,7 +155,7 @@ order. H6 should be reworded accordingly or deprioritised.
 
 AdaptiveNN (arXiv 2509.15333) [V] learns coarse-to-fine fixations with
 reinforcement learning and reports up to 28× lower inference cost at equal
-accuracy (a best case over 17 benchmarks). A follow-up by another group (arXiv
+accuracy (a best case over 17 benchmarks). A follow-up by other authors (arXiv
 2610.19624) [V] reaches 81.9% ImageNet top-1 with 2.45 of 4 fixations using a
 learned stopping rule. These are trained, single-image and single-object. They
 are the standard to copy for reporting: an accuracy-versus-compute curve.
@@ -144,9 +165,9 @@ are the standard to copy for reporting: an accuracy-versus-compute curve.
 **ScanDy** (Roth et al., PLOS Computational Biology 2023) [V] compared five
 models on free viewing of video. The object-based model with object-based
 inhibition, using saliency to rank objects, matched human scanpath statistics
-best. Space-based inhibition gave inspections that were too short. Objects were
-given by segmentation, on 23 of 50 videos; clips with heavy occlusion were
-excluded because tracking broke.
+best. With space-based inhibition, inspections rose faster and further than in
+people. Objects were given by segmentation and tracking, on 23 of 50 videos;
+about half the clips, with many objects and heavy occlusion, were left out.
 
 **Mengers et al.** (Journal of Vision 2025, arXiv 2408.01322) [V, abstract]
 segment the scene recursively with a Bayesian filter, and the uncertainty about
@@ -172,9 +193,9 @@ space-based".
 
 | Work | What it does | What is missing relative to the project's idea |
 |---|---|---|
-| Perceive What Matters (arXiv 2603.13176, ICRA 2026) [V] | Schedules a detector and a pose module per frame by information gain minus cost over tracked entities; up to 27.5% lower latency on three self-recorded videos | Schedules modules, not objects; no identity metric |
-| Memory for Attention (arXiv 2607.23797) [V] | Each map entry is a restless arm with a Whittle-type index for re-observation under a perception budget, in a household simulator | No recogniser, no identities. Its own caveat matters: the gain over recency-based schedules is small, depends on how much objects differ in change rate, and vanishes at tight budgets |
-| Radar beam scheduling with Whittle indices (arXiv 2612.05786; Niño-Mora and Villar 2010 [S]) | One arm per track | Another sensor; no recognition |
+| Perceive What Matters (arXiv 2603.13176, ICRA 2026) [V] | Schedules a detector and a pose module per frame by information gain minus cost over tracked entities; up to 27.5% lower latency, which is the best of three videos (about 9% and 20% on the other two) | Schedules modules, not objects; no identity metric |
+| Memory for Attention (arXiv 2607.23797) [V] | Each map entry is a restless arm with a Whittle-type index for re-observation under a perception budget, in a household simulator | No recogniser, no identities. Its own caveat matters: the gain over relevance-weighted recency is small (+2.9% over 26 queries), needs objects that differ strongly in change rate, and reverses when they do not. At a tight budget (3%) even the gain over a category prior is near zero |
+| Radar beam scheduling with Whittle indices (arXiv 2612.05786; Niño-Mora and Villar 2010 [S]) | Dwell scheduling over tracked targets as a restless bandit | Another sensor; no recognition |
 
 No work was found that schedules an expensive recogniser per tracked object by
 value of information and reports correct identities per call on real video. The
@@ -200,7 +221,7 @@ rate, as one more scheduled processor.
 
 The one quantified figure found is an event-camera proto-object saliency system
 on SpiNNaker for the iCub: 16 ms latency against 170 ms on a GPU, on six boards,
-with no power figure [V]. No recent dynamic-field tracking work with numbers was
+with no power figure [V]. (The paper's conclusion gives 17.5 ms against 120 ms.) No recent dynamic-field tracking work with numbers was
 found. This is an architecture comparison, not a benchmark to enter.
 
 ## Where it could win
@@ -214,11 +235,11 @@ Two benchmarks measure what the object file is for.
 | Benchmark | What it asks | Best model | Human |
 |---|---|---|---|
 | **TOC-Bench** (arXiv 2605.09904; 2,323 questions, 1,951 videos) [V] | Count, order, state and continuity of objects over time | 47.1 overall (random 30.4). Count 18.3, order 24.8 | 89.3. Count 84.0, order 80.0 |
-| **SVCBench** (arXiv 2603.12703, ECCV 2026; 406 videos, 1,000 streaming questions) [V] | Counting as state maintenance, including cumulative unique identities | 36.5 on unique-identity counting | 94.5 |
+| **SVCBench** (arXiv 2603.12703, ECCV 2026; 406 videos, 1,000 streaming questions) [V] | Counting as state maintenance, including cumulative unique identities | 37.8 on unique-identity counting | 94.5 |
 
 Most models there sample 32 frames uniformly, and uniform sampling plainly
-fails. The re-identification dimension of TOC-Bench is near ceiling and should
-be excluded.
+fails. The re-identification dimension of TOC-Bench is at ceiling (several
+models reach 100) and should be excluded.
 
 What must be shown, with one frozen VLM:
 
@@ -291,6 +312,6 @@ nothing (see [HYPOTHESES.md](HYPOTHESES.md)).
 | H6 (token budget on stills) | Crowded; reword as "question-conditioned attention plus coverage", compare at matched time against a ViCrop-style crop on HR-Bench, or deprioritise |
 | H7 (object files as a video cache) | The live direction. Move from DAVIS (a segmentation set, where a tie is uninformative) to TOC-Bench count and order questions and SVCBench unique counting; add the four-frame and ObjectStream baselines |
 | H8 (learned channel weights) | Closed. Replace the top-down term with a learned cheap signal: text-to-patch similarity from a small vision-language encoder, or the VLM's own attention. Any new signal must beat "centre plus category prior", not bottom-up |
-| H9 (object source) | Prerequisite for directions 1 and 2. The oracle test was run in this review and supports building it ([EXPERIMENTS.md](EXPERIMENTS.md), H9) |
-| H2 (gated recognition) | Not supported for a cheap detector once real controls are run ([EXPERIMENTS.md](EXPERIMENTS.md), H2). Becomes the scheduling question with an expensive recogniser: direction 3 |
+| H9 (object source) | Prerequisite for directions 1 and 2. The oracle test was run in this review and supports building it (`docs/H9_ORACLE.md`) |
+| H2 (gated recognition) | Not supported for a cheap detector once real controls are run (`docs/H2_CONTROLS_REDONE.md`). Becomes the scheduling question with an expensive recogniser: direction 3 |
 | H1, H4 | Science track: the ScanDy and Mengers statistics are the right external target |

@@ -6,6 +6,27 @@
 + the `identification` behavior; experiments below are reproducible from one
 command each.*
 
+> **Correction, 2026-12.** The December 2026 audit found that the "random"
+> arm of the controls below was not random, and that the study had no
+> temporal-subsampling arm and did not count the controller's cost. The figures
+> in this document stand as measured; three of its conclusions do not:
+>
+> - "Attention beats a random-ROI floor on both axes" has no support. Under
+>   `--attend` the key `selection: random` had no effect, so that arm was
+>   bottom-up saliency with the default features. `--attend` and `--live` now
+>   refuse the key.
+> - "Half the detections for a seventeenth of the compute" is a temporal
+>   effect. Running the same detector on every 16th whole frame recovers more
+>   (0.76 against 0.57 on vtest, at fewer detector pixels).
+> - "A motion-gated baseline recovers nothing matchable" is a statement about
+>   the onset feature, not about motion gating. A background-subtraction gate
+>   does as well as attention or better on every fixed-camera clip tried.
+>
+> The controls redone with a true chance floor, on six MOT15 clips and vtest,
+> are in [H2_CONTROLS_REDONE.md](H2_CONTROLS_REDONE.md) (exploratory). The
+> current verdict on H2 is the H2 row of [STATUS.md](STATUS.md): not supported
+> as stated for a cheap detector, untested for an expensive one.
+
 **H2 — Gated recognition.** *Recognition restricted to attended ROIs reaches
 near-full-frame accuracy at a fraction of the compute; the gap narrows as
 scene clutter grows.*
@@ -98,6 +119,15 @@ of them accumulating stable "person" identities.
 
 ## The controls (2026-10-03): what the 51% is worth
 
+> **Superseded, 2026-12** (see the correction at the top). The "random" rows of
+> the table below are not a chance floor: `configs/control_random_roi.yaml`
+> under `--attend` gave the same scanpath for two seeds and for
+> `selection: nms`, and it has no `features:` block, so it ran the default
+> feature set against the tuned one of `configs/attend.yaml`. Against random
+> windows of the same size on the same frames, attention recovers 0.57 against
+> 0.28 on vtest and 0.34 against 0.32 of the ground-truth tracks on six MOT15
+> clips. The section is kept as it was written.
+
 The closure plan asked for one control, and the headline needed it: *"recovers
 51% of full-frame detections at 5.8% of the pixels"* is a claim about
 **attention** only if attending somewhere else does worse. On a surveillance
@@ -168,6 +198,15 @@ The verdict the closure plan asked for, with the numbers filled in:
 "Near-full-frame accuracy" is dropped, as the plan required.
 
 ## Reading the results honestly
+
+> **Read with the 2026-12 correction at the top.** "Where H2 holds" below
+> compares gated recognition with a detector run on every frame. At the same
+> detector pixels a detector run on every 8th whole frame recovers 0.58 of the
+> tracks on six MOT15 clips against 0.34 for the gated arm. The remark further
+> down that the attention pipeline "is not free" is now measured: before the
+> December speed-up it took about 85 ms per frame on vtest against 9 to 13 ms
+> for a full-frame pass of the detector; since then about 8 ms on all cores and 31 ms
+> on one thread ([PERFORMANCE.md](PERFORMANCE.md)).
 
 **Where H2 holds.** On the multi-pedestrian surveillance scene (vtest) the
 trade is excellent: half the detections for a seventeenth of the compute. This

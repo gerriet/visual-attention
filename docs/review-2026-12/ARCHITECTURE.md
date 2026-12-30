@@ -5,7 +5,8 @@ target shape, and a migration order in which every step keeps the frozen thesis
 profile bit-identical. It builds on `docs/CRITICAL_REVIEW_2026-09.md` and does
 not repeat it. All file references are to the tree at `c44a261`. The full
 reading notes, with line references, are in
-[appendix/06_architecture.md](appendix/06_architecture.md).
+[appendix/06_architecture.md](appendix/06_architecture.md). None of the target
+shape has been built; where a first piece exists, the migration table says so.
 
 ## Summary
 
@@ -97,6 +98,8 @@ Matching is greedy nearest-first, open-coded in four functions with no distance
 abstraction. There is no split handling: when one file becomes two clusters the
 second is simply new. Per-object features are stored by position while weights
 are keyed by name, and the set of applicable features changes after frame 0.
+An opt-in key, `object_files.features_by_name`, now stores and compares them
+by name; it is off by default and set in one profile.
 
 ### One object source (ARCH-4)
 
@@ -123,12 +126,13 @@ Asynchronous recognition and dropped frames need real time.
 `RunState` owns pipeline state only. `AttentionSystem` keeps a second previous
 frame, a second neural field and a second frame counter in private members, with
 two reset paths. Strategy state is split three ways (RunState, `mutable` members,
-system members), which is how the random selection's generator escaped the reset.
+system members), which is how the random selection's generator escaped the
+reset until it was fixed in December.
 
 ADR-0003 promises a config hash in the result JSON. It was never implemented.
 Outputs record no git revision, build, command line, effective configuration,
-input manifest or seed. The H8 question in [BUGS.md](BUGS.md) (which profile did
-the confirmatory run use?) cannot be answered from any artefact. For a project
+input manifest or seed. Which profile the H8 confirmatory run used could not
+be answered from any artefact; the author had to supply it. For a project
 whose product is hypothesis verdicts, this is the largest reproducibility gap
 and the cheapest to close.
 
@@ -230,20 +234,20 @@ Each step can be merged alone with the test suite and goldens green.
 | 1 | Provenance block in every output (git revision and dirty flag, build and OpenCV version, command line, effective config and its hash, input manifest, seeds); `--print-config`; Python studies copy it and refuse to `--resume` across a hash change | S | none (additive) |
 | 2 | Second-stage choices into YAML (`attention_system: {behavior, processors, cadence, roi_margin, ior}`), command line as override; replace the factory `if` chains with one `Registry<T>` | S | none; add a test that CLI-only and YAML-only runs give the same scanpath |
 | 3 | One shared `roi_for(object, margin, frame)` used by `--attend`, the live path and exported crop boxes | S | none |
-| 4 | Name-keyed feature signatures and an explicit "unknown" instead of distance 0 on mismatch | S–M | medium: treat as a bug fix, verify the thesis goldens |
+| 4 | Name-keyed feature signatures and an explicit "unknown" instead of distance 0 on mismatch. An opt-in key for the first half exists (`object_files.features_by_name`) | S–M | medium: treat as a bug fix, verify the thesis goldens |
 | 5 | `FrameContext` with a clock; rate-based decays that equal today's constants at dt = 1 | M | low; assert equivalence |
-| 6 | `ObjectProposal` and `ObjectSource`; wrap the existing producers, keep masks; add an `ExternalMaskSource` that reads a mask directory (the first slice of M21, testable with the synthetic generator's ground truth) | M | low (code motion) |
+| 6 | `ObjectProposal` and `ObjectSource`; wrap the existing producers, keep masks; add an `ExternalMaskSource` that reads a mask directory (the first slice of M21, testable with the synthetic generator's ground truth; a first version, `cluster_source: external`, is on the branch `exp/h9-oracle`) | M | low (code motion) |
 | 7 | Additive `ObjectFile` v2 fields; writers emit them only when non-empty | M | none |
 | 8 | Result mailbox with merge-aware and inactive-aware addressing; inline executor as default | M | none |
 | 9 | `Processor::estimate`, measured cost per processor, `requests.jsonl` | M | none; no decision changes yet |
 | 10 | Scheduler: first a `PerDwellScheduler` that reproduces today's cadence against a golden, then an opt-in value scheduler with a budget | M | none |
 | 11 | Recognition feeding the dense map: a per-object gain channel, default weight 0 | S–M | none |
-| 12 | A controller simulator (hidden classes, recognisers with cost and accuracy versus resolution, an enforced budget, value versus spend). Build this before making any claim about the controller. A first version exists from this review, see [OPPORTUNITIES.md](OPPORTUNITIES.md) | M–L | none |
+| 12 | A controller simulator (hidden classes, recognisers with cost and accuracy versus resolution, an enforced budget, value versus spend). Build this before making any claim about the controller. A first version, an offline replay over real traces, is on the branch `exp/recognition-scheduler` (`docs/RECOGNITION_SCHEDULER_PILOT.md`) | M–L | none |
 | 13 | Remote worker boundary and asynchronous executor, with a mock worker first so CI exercises the full loop | M | none |
 | 14 | Runtime `TaskPrior`; online weight learning from a recognised object's signature | M | none |
 | 15 | Housekeeping in parallel: a logger sink instead of `std::cout`, double-precision timings, `std::call_once` for registration, skip peak selection when the second stage owns it, split the library and `main.cpp` | S each | none |
 
-Steps 1 to 3 are a few days and remove the causes of three of the errors in
-[BUGS.md](BUGS.md): the inert control (a mode would reject keys it ignores), the
-unanswerable H8 question, and the drift between the live and headless ROI
+Steps 1 to 3 are a few days and remove the causes of three errors this review
+found: the inert control (a mode would reject keys it ignores), the H8 question
+no artefact could answer, and the drift between the live and headless ROI
 policy.
