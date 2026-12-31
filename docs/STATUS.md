@@ -8,8 +8,8 @@ result cannot drift between the two.*
 "Audit 2026-12". Those are exploratory: one session, analysis choices made
 along the way, and seed blocks that are now spent. By the bar below they are
 first passes. They qualify the earlier verdicts and do not replace a
-confirmatory run. Their write-ups are linked in the Detail column; the code
-that produced them is on experiment branches that are not part of `main`.*
+confirmatory run. Their write-ups are linked in the Detail column, each with
+the commands that reproduce it.*
 
 The project's own bar, from `docs/HYPOTHESIS_CLOSURE_PLAN.md`: a verdict counts
 as **confirmatory** only if it comes from a frozen config, fresh seeds never

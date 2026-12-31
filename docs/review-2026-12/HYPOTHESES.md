@@ -33,8 +33,8 @@ code has. The weaknesses below are what remains after it.
    after a result disagreed.
 3. **Cost and value are never on the same axis.** H2 counts detector pixels and
    charges the attention pipeline nothing. H6 and H7 count VLM tokens only. The
-   redone H2 controls are the first to put the controller on the bill, and
-   their code is not on `main`.
+   redone H2 controls (`eval/gated_recognition.py --controls`) are the first
+   to put the controller on the bill.
 4. **Instruments are adapted after a null.** Three instances: H1 negative →
    symmetry port repaired → positive. H7 positive on synthetic → null on DAVIS →
    "needs another task". H8 null → channels split → positive on development

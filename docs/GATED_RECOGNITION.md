@@ -14,7 +14,9 @@ command each.*
 > - "Attention beats a random-ROI floor on both axes" has no support. Under
 >   `--attend` the key `selection: random` had no effect, so that arm was
 >   bottom-up saliency with the default features. `--attend` and `--live` now
->   refuse the key.
+>   refuse the key. The controls that do what the arm was meant to do are
+>   `--behavior random` (a random object file) and `--controller random-window`
+>   (random windows of the same sizes).
 > - "Half the detections for a seventeenth of the compute" is a temporal
 >   effect. Running the same detector on every 16th whole frame recovers more
 >   (0.76 against 0.57 on vtest, at fewer detector pixels).

@@ -272,8 +272,9 @@ void require_selection_takes_effect(const attention::pipeline::PipelineConfig& p
   {
     throw std::runtime_error(mode +
                              ": 'selection: random' cannot take effect here, the focus is chosen by the behavior "
-                             "from object files and the pipeline's peaks are not used. Use a config without it "
-                             "(see configs/control_random_roi.yaml for what it does today).");
+                             "from object files and the pipeline's peaks are not used. Use a config without it. "
+                             "The random controls of this mode are --behavior random (a random object file) and "
+                             "--controller random-window (see configs/control_random_roi.yaml).");
   }
 }
 

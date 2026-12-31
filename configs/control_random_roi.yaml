@@ -9,6 +9,12 @@
 # strategy correctly for the single-image, --batch and --sequence modes, where
 # the pipeline's peaks are the output.
 #
+# Under --attend the random controls are command-line options, used with a
+# profile that has no `selection: random` (docs/H2_CONTROLS_REDONE.md):
+#   --behavior random --seed N        a random object file, held for a dwell
+#   --controller random-window --window-schedule <csv> --seed N
+#                                     random windows of the sizes another arm used
+#
 # Track: modern (docs/adr/0005). Not a model — the floor. "Detectors restricted
 # to attended ROIs recover 51% of full-frame detections at 5.8% of the pixels"
 # is only a claim about *attention* if attending somewhere else does worse. With

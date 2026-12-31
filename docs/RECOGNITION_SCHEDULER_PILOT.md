@@ -10,10 +10,10 @@ December 2026 audit that had no write-up here. It has no row in
 [STATUS.md](STATUS.md): the two hypotheses it probes (budgeted allocation, and
 binding recognition results to object files) are proposed in
 [review-2026-12/HYPOTHESES.md](review-2026-12/HYPOTHESES.md) and not adopted.
-The replay harness (`eval/recognition_scheduler.py`) and its tests are on the
-branch `exp/recognition-scheduler`, which is not part of `main` and was
-unpublished at the time of writing, so the commands under "Reproduce" need
-that branch; the files under `results/` are not in the repository. The fresh
+The replay harness (`eval/recognition_scheduler.py`) and its tests were
+written on the branch `exp/recognition-scheduler` and came into the repository
+with it afterwards, so the commands under "Reproduce" run as given; the files
+under `results/` are not in the repository. The fresh
 block, seeds 6000-6029, is spent. The text was written by the AI agent that
 ran the experiment ("I" is that agent).*
 

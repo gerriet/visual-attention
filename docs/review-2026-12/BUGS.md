@@ -62,8 +62,9 @@ boxes, plus a random and a centre baseline scored against the same boxes.
 - `location_picks` never forgets, so the location-keyed baseline is weaker than
   any spatial memory one would build on purpose.
 
-The baselines that were missing exist on the branch `exp/h7-baselines` and
-their result is in [`docs/H7_BASELINES.md`](../H7_BASELINES.md).
+The baselines that were missing are in `eval/h7_baselines.py`, and their
+result is in [`docs/H7_BASELINES.md`](../H7_BASELINES.md). `eval/vlm_video.py`
+itself is as described.
 
 ### H8: tuning leak and non-random samples (EVAL-8, read ✓)
 
@@ -83,7 +84,7 @@ their result is in [`docs/H7_BASELINES.md`](../H7_BASELINES.md).
 
 | ID | What | Effect | How known |
 |---|---|---|---|
-| EVAL-11 | `eval/gated_recognition.py` counts detector pixels and milliseconds only | The attention pipeline is charged nothing. The split into detector and controller time exists on the branch `exp/h2-controls` | read ✓ |
+| EVAL-11 | The default modes of `eval/gated_recognition.py` (`--video`, `--davis`) count detector pixels and milliseconds only | There the attention pipeline is charged nothing. The `--controls` mode splits the time into detector and controller | read ✓ |
 | EVAL-5 | `thesis-stoch-best` picks the best of ten samples by the test metric against the same observers | An oracle-selected arm printed as a peer; can exceed the ceiling by construction | read ✓ |
 | EVAL-9 | The COCO human baseline bootstraps subject × trial as independent | Interval too narrow | read |
 | EVAL-12 | `--resume` keys rows by id with no config or binary hash, in several scripts | A resumed run silently mixes versions | read ✓ |

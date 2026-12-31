@@ -4,10 +4,9 @@
 
 *Added to `main` on 2026-12-27 as the record behind the H7 row of
 [STATUS.md](STATUS.md). Where the wording proposed in this document and that
-table differ, STATUS.md is the current statement. The harness, the extra arms and the generator's colour conditions described here are on the branch
-`exp/h7-baselines`, which is not part of `main` and was unpublished at the time of
-writing, so the commands under "Reproduce" need that branch; the files under
-`results/` are not in the repository. The text was written by the AI agent
+table differ, STATUS.md is the current statement. The harness, the extra arms and the generator's colour conditions described here were written on the branch
+`exp/h7-baselines` and came into the repository with it afterwards, so the commands under
+"Reproduce" run as given; the files under `results/` are not in the repository. The text was written by the AI agent
 that ran the experiment during the December 2026 audit ("I" is that agent).
 Apart from this note and two phrases (one under "What the study changes", one
 under "Limits") about how that session was organised, it is unchanged.*
