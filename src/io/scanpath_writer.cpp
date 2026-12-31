@@ -155,7 +155,12 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
       out << "    {\"frame\": " << a.frame << ", \"object\": " << a.object_label << ", \"processor\": \""
           << escape_json(a.processor) << "\", \"class\": \"" << escape_json(a.class_label)
           << "\", \"confidence\": " << format_float(a.confidence) << ", \"pixels\": " << a.pixels
-          << ", \"ms\": " << format_float(static_cast<float>(a.ms)) << ", \"detections\": [";
+          << ", \"ms\": " << format_float(static_cast<float>(a.ms));
+      if (a.roi.area() > 0)
+      {
+        out << ", \"roi\": [" << a.roi.x << ", " << a.roi.y << ", " << a.roi.width << ", " << a.roi.height << "]";
+      }
+      out << ", \"detections\": [";
       for (size_t d = 0; d < a.detections.size(); ++d)
       {
         const auto& det = a.detections[d];
@@ -173,7 +178,7 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
     out << "  ]";
   }
   const auto& stats = sys.processor_stats();
-  if (!stats.empty())
+  if (!stats.empty() || !sys.config().processors.empty())
   {
     out << ",\n  \"processing\": {\"processors\": [";
     bool first = true;
@@ -184,7 +189,29 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
           << ", \"ms\": " << format_float(static_cast<float>(entry.second.ms)) << "}";
       first = false;
     }
-    out << "]}";
+    // Honest cost accounting (H2 controls): detector vs everything else the arm needs.
+    const auto& cost = sys.cost();
+    const char* controller = "attention";
+    switch (sys.config().controller)
+    {
+      case system::AttentionSystem::Controller::None:
+        controller = "none";
+        break;
+      case system::AttentionSystem::Controller::Mog2:
+        controller = "mog2";
+        break;
+      case system::AttentionSystem::Controller::RandomWindow:
+        controller = "random-window";
+        break;
+      case system::AttentionSystem::Controller::Attention:
+        break;
+    }
+    out << "], \"controller\": \"" << controller << "\", \"frames\": " << cost.frames
+        << ", \"frame_pixels\": " << cost.frame_pixels << ", \"detector_calls\": " << cost.detector_calls
+        << ", \"detector_pixels\": " << cost.detector_pixels
+        << ", \"detector_ms\": " << format_float(static_cast<float>(cost.detector_ms))
+        << ", \"controller_ms\": " << format_float(static_cast<float>(cost.controller_ms))
+        << ", \"total_ms\": " << format_float(static_cast<float>(cost.total_ms())) << "}";
   }
   out << "\n}\n";
 
