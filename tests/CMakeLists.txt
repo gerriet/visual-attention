@@ -139,7 +139,7 @@ if(Python3_Interpreter_FOUND)
     foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py
             eval/priority_search.py eval/coco_search.py eval/plot_priority_search.py
             eval/vlm_frontend.py eval/plot_vlm_frontend.py eval/vlm_video.py eval/vlm_video_davis.py
-            eval/coverage_table.py eval/dynamic_ior.py eval/check_scanpath.py
+            eval/h7_baselines.py eval/coverage_table.py eval/dynamic_ior.py eval/check_scanpath.py
             eval/compare_scanpath_json.py tools/compare_replication.py)
     # (eval/replication.py imports numpy: its --help runs under the eval venv, below)
         get_filename_component(script_name ${script} NAME_WE)
@@ -229,6 +229,15 @@ if(Python3_Interpreter_FOUND)
                     --out ${CMAKE_BINARY_DIR}/vlm_video_smoke
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(vlm_video_smoke PROPERTIES
+            FAIL_REGULAR_EXPRESSION "check failed;Traceback;Error")
+        # H7 baselines, smoke: a tiny scene per colour condition through every
+        # model-free arm; plumbing only (oracle delivers all, frames none,
+        # colour-keyed collapses on same-colour scenes).
+        add_test(NAME h7_baselines_smoke
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/h7_baselines.py
+                    --binary $<TARGET_FILE:attention> --check --out ${CMAKE_BINARY_DIR}/h7_baselines_smoke
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(h7_baselines_smoke PROPERTIES
             FAIL_REGULAR_EXPRESSION "check failed;Traceback;Error")
         # H1 study harness, smoke: one generated scene of one regime through every
         # arm (incl. the motion-compensated spatial baseline and persistent identity)
