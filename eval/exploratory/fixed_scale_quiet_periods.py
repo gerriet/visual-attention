@@ -6,9 +6,9 @@ appended (the objects have left). Runs --attend with --processors hog-person
 for each profile and counts, on the frames where the ground truth has no
 visible object, focus selections and recogniser calls.
 
-usage (repository root, after building):
-    eval/.venv/bin/python eval/exploratory/fixed_scale_quiet_periods.py out_dir [profile ...]
+Run it from the repository root after building.
 """
+import argparse
 import json
 import os
 import subprocess
@@ -18,8 +18,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-out = Path(sys.argv[1])
-profiles = sys.argv[2:] or ["attend", "attend_fixed_scale"]
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("out_dir", type=Path, help="where the scene, the stream and the result files go")
+parser.add_argument("profiles", metavar="profile", nargs="*",
+                    help="names under configs/, without .yaml (default: attend attend_fixed_scale)")
+args = parser.parse_args()
+out = args.out_dir
+profiles = args.profiles or ["attend", "attend_fixed_scale"]
 scene = out / "scene"
 stream = out / "stream"
 stream.mkdir(parents=True, exist_ok=True)

@@ -312,11 +312,24 @@ if(Python3_Interpreter_FOUND)
                         ${CMAKE_SOURCE_DIR}/docs/review-2026-12/appendix/scripts/${script}.py --help)
             set_tests_properties(help_${script} PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         endforeach()
-        add_test(NAME help_replication
-            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py --help)
+        # The H9 oracle harness (docs/H9_ORACLE.md): --help only; a run needs DAVIS.
         add_test(NAME help_h9_oracle
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/h9_oracle.py --help)
         set_tests_properties(help_h9_oracle PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        # The exploratory scripts behind docs/FIXED_SCALE_FUSION.md: --help only.
+        # They import numpy, PIL, scipy or matplotlib and one of them finds the
+        # eval package relative to the repository root, hence the venv and the
+        # working directory. The runs need the built binary and, for four of
+        # them, data that is not in the repository.
+        foreach(script fixed_scale_mit1003 fixed_scale_noise_table fixed_scale_quiet_periods
+                quiet_real_prepare quiet_real_run quiet_real_report)
+            add_test(NAME help_${script}
+                COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/exploratory/${script}.py --help
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+            set_tests_properties(help_${script} PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        endforeach()
+        add_test(NAME help_replication
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py --help)
         set_tests_properties(help_replication PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         add_test(NAME replication_smoke
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py
