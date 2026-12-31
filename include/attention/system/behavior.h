@@ -122,6 +122,10 @@ class IorBehavior : public Behavior
     float ior_radius = 60.0f;  // Spatial: Gaussian radius of a location tag (px)
     float ior_strength = 1.0f; // inhibition deposited on the selected focus
     float ior_decay = 0.8f;    // per-frame decay (thesis §8.3: ~20%/frame)
+    // Object mode: ceiling on one object's accumulated inhibition. Spatial tags
+    // sum without bound; this asymmetry is probed in docs/H1_ROBUSTNESS.md. 1.0 = the
+    // behavior as published; only the --shadow experiments vary it.
+    float object_cap = 1.0f;
   };
 
   IorBehavior(Mode mode, std::string name) : IorBehavior(mode, std::move(name), Params{}) {}

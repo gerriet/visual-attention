@@ -240,7 +240,7 @@ const ObjectFile* IorBehavior::select_focus(ObjectFileStore& store, int frame)
   }
   else if (mode_ == Mode::Object)
   {
-    object_inhib_[label] = std::min(1.0f, object_inhib_[label] + params_.ior_strength);
+    object_inhib_[label] = std::min(params_.object_cap, object_inhib_[label] + params_.ior_strength);
     for (auto& entry : object_inhib_)
     {
       entry.second *= params_.ior_decay;

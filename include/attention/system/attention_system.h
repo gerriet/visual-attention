@@ -225,6 +225,24 @@ class AttentionSystem
   void record_annotation(const Annotation& annotation);
 
   const std::vector<Focus>& scanpath() const { return scanpath_; }
+
+  /**
+   * Shadow behaviors (robustness experiments, docs/H1_ROBUSTNESS.md): extra
+   * behaviors that select a focus on the same object files, every frame, each
+   * keeping its own scanpath. They are passive observers — the primary
+   * behavior alone drives processors, history and value channels — so one
+   * pass of the (expensive) first stage scores many inhibition settings on
+   * identical object files. Valid only for behaviors that read the store and
+   * do not depend on `last_selected_frame` (the IOR family, not Exploration).
+   */
+  void add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior);
+  struct ShadowRun
+  {
+    std::string tag;
+    std::unique_ptr<Behavior> behavior;
+    std::vector<Focus> scanpath;
+  };
+  const std::vector<ShadowRun>& shadow_runs() const { return shadows_; }
   const std::vector<ObjectFile>& active_files() const { return object_store_.active_files(); }
   const ObjectFileStore& object_store() const { return object_store_; }
   const pipeline::AttentionPipeline& pipeline() const { return pipeline_; }
@@ -299,6 +317,7 @@ class AttentionSystem
   cv::Mat field_activity_;                              //   its state across frames
 
   std::vector<Focus> scanpath_;
+  std::vector<ShadowRun> shadows_;
   Focus current_focus_;
   bool has_focus_ = false;
   int frame_index_ = 0;

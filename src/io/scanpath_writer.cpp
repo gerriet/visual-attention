@@ -47,6 +47,34 @@ std::string format_float(float value)
 }
 } // namespace
 
+void ScanpathWriter::write_shadow(const system::AttentionSystem& sys, const system::AttentionSystem::ShadowRun& shadow,
+                                  const std::string& json_path)
+{
+  fs::path json_file(json_path);
+  if (json_file.has_parent_path())
+  {
+    fs::create_directories(json_file.parent_path());
+  }
+  std::ofstream out(json_path);
+  if (!out)
+  {
+    throw std::runtime_error("ScanpathWriter: failed to open for writing: " + json_path);
+  }
+  out << "{\n  \"schema\": \"attention-scanpath/v1\",\n  \"generator\": {\"name\": \"attention-framework\", "
+      << "\"behavior\": \"" << escape_json(shadow.behavior->name()) << "\", \"shadow\": \"" << escape_json(shadow.tag)
+      << "\"},\n  \"frames\": " << sys.frame_index() << ",\n  \"scanpath\": [\n";
+  const auto& scanpath = shadow.scanpath;
+  for (size_t i = 0; i < scanpath.size(); ++i)
+  {
+    const auto& f = scanpath[i];
+    out << "    {\"frame\": " << f.frame << ", \"label\": " << f.label << ", \"x\": " << f.location.x
+        << ", \"y\": " << f.location.y << ", \"saliency\": " << format_float(f.saliency) << ", \"bbox\": ["
+        << f.bbox.x << ", " << f.bbox.y << ", " << f.bbox.width << ", " << f.bbox.height << "]}"
+        << (i + 1 < scanpath.size() ? "," : "") << "\n";
+  }
+  out << "  ]\n}\n";
+}
+
 void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string& json_path)
 {
   fs::path json_file(json_path);

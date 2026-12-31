@@ -180,7 +180,62 @@ struct AttendOptions
   bool save_frames = true;               // per-frame objects.png (off for sweeps)
   std::string right_dir;                 // stereo: the right images of the pair sequence
   std::string emit_trace;                // per-frame trace directory (attention-trace/v1)
+  std::vector<std::string> shadows;      // --shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]
+  std::string shadow_dir;                // --shadow-dir: one scanpath JSON per shadow behavior
 };
+
+// Parse "tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]" and attach it as a
+// shadow behavior (several inhibition settings scored on one first-stage pass).
+void add_shadow(attention::system::AttentionSystem& sys, const std::string& spec,
+                const attention::system::IorBehavior::Params& defaults)
+{
+  const auto eq = spec.find('=');
+  if (eq == std::string::npos || eq == 0)
+  {
+    throw std::runtime_error("--shadow expects tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C], got '" + spec + "'");
+  }
+  const std::string tag = spec.substr(0, eq);
+  std::stringstream rest(spec.substr(eq + 1));
+  std::string part;
+  std::getline(rest, part, ',');
+  const std::string behavior = part;
+  attention::system::IorBehavior::Params params = defaults;
+  while (std::getline(rest, part, ','))
+  {
+    const auto kv = part.find('=');
+    if (kv == std::string::npos)
+    {
+      throw std::runtime_error("--shadow: bad option '" + part + "' in '" + spec + "'");
+    }
+    const std::string key = part.substr(0, kv);
+    const float value = std::stof(part.substr(kv + 1));
+    if (key == "radius")
+    {
+      params.ior_radius = value;
+    }
+    else if (key == "strength")
+    {
+      params.ior_strength = value;
+    }
+    else if (key == "decay")
+    {
+      params.ior_decay = value;
+    }
+    else if (key == "cap")
+    {
+      params.object_cap = value;
+    }
+    else
+    {
+      throw std::runtime_error("--shadow: unknown option '" + key + "' (radius, strength, decay, cap)");
+    }
+  }
+  if (behavior == "exploration" || behavior == "identification")
+  {
+    throw std::runtime_error("--shadow supports the IOR family only (greedy, spatial-ior, spatial-ior-mc, object-ior)");
+  }
+  sys.add_shadow_behavior(tag, attention::system::create_behavior(behavior, params));
+}
 
 attention::system::AttentionSystem::ProcessorCadence parse_cadence(const std::string& name)
 {
@@ -256,6 +311,10 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
     cfg.roi_margin = opt.roi_margin;
   }
   attention::system::AttentionSystem sys(cfg);
+  for (const auto& spec : opt.shadows)
+  {
+    add_shadow(sys, spec, cfg.ior_params);
+  }
 
   std::unique_ptr<attention::pipeline::FrameSource> source;
   if (!opt.right_dir.empty())
@@ -342,6 +401,13 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   {
     attention::io::ScanpathWriter::write(sys, opt.emit_scanpath);
     std::cout << "✓ Saved scanpath: " << opt.emit_scanpath << std::endl;
+  }
+  if (!opt.shadow_dir.empty())
+  {
+    for (const auto& shadow : sys.shadow_runs())
+    {
+      attention::io::ScanpathWriter::write_shadow(sys, shadow, (fs::path(opt.shadow_dir) / (shadow.tag + ".json")).string());
+    }
   }
 }
 
@@ -632,7 +698,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  " << program_name << " --sequence <dir|video> [--output dir] [--config yaml]" << std::endl;
   out << "  " << program_name
       << " --attend <dir|video> [--output dir] [--emit-scanpath path] [--config yaml] [--behavior name] "
-         "[--ior-radius px] [--motion-prediction] [--appearance-matching] [--processors a,b] "
+         "[--ior-radius px] [--shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]]... [--shadow-dir dir] "
+         "[--motion-prediction] [--appearance-matching] [--processors a,b] "
          "[--process-cadence dwell|frame|full-frame] [--frames N] [--no-save-frames]"
       << std::endl;
   out << "  " << program_name << " --live <camera|video|dir> [--config configs/live.yaml] [--processors a,b]"
@@ -657,6 +724,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  --sequence <path>    Process a directory or video as a temporal stream (onset/motion)" << std::endl;
   out << "  --attend <path>      Run the full attention system (object files + behavior) over a stream" << std::endl;
   out << "  --emit-scanpath <p>  Write the scanpath JSON (with --attend)" << std::endl;
+  out << "  --shadow <spec>      (--attend, repeatable) extra IOR behavior on the same object files: " << std::endl;
+  out << "                       tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]; scanpaths go to --shadow-dir" << std::endl;
   out << "  --right <dir>        Right images of a stereo sequence (with --attend on a directory):" << std::endl;
   out << "                       the depth feature then runs on every frame" << std::endl;
   out << "  --emit-trace <dir>   Per-frame trace (attention-trace/v1): feature maps, saliency," << std::endl;
@@ -869,6 +938,14 @@ int main(int argc, char** argv)
         else if (arg == "--ior-decay" && i + 1 < argc)
         {
           opt.ior_decay = std::stof(argv[++i]);
+        }
+        else if (arg == "--shadow" && i + 1 < argc)
+        {
+          opt.shadows.push_back(argv[++i]);
+        }
+        else if (arg == "--shadow-dir" && i + 1 < argc)
+        {
+          opt.shadow_dir = argv[++i];
         }
         else if (arg == "--motion-prediction")
         {

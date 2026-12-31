@@ -139,7 +139,8 @@ if(Python3_Interpreter_FOUND)
     foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py
             eval/priority_search.py eval/coco_search.py eval/plot_priority_search.py
             eval/vlm_frontend.py eval/plot_vlm_frontend.py eval/vlm_video.py eval/vlm_video_davis.py
-            eval/h7_baselines.py eval/coverage_table.py eval/dynamic_ior.py eval/check_scanpath.py
+            eval/h7_baselines.py eval/coverage_table.py eval/dynamic_ior.py eval/dynamic_ior_robustness.py
+            eval/check_scanpath.py
             eval/compare_scanpath_json.py tools/compare_replication.py)
     # (eval/replication.py imports numpy: its --help runs under the eval venv, below)
         get_filename_component(script_name ${script} NAME_WE)
@@ -263,6 +264,9 @@ if(Python3_Interpreter_FOUND)
         # synthetic stack check (ceiling and map-driven readout clear the
         # floors; MultiMatch/ScanMatch/readout/ceiling exercised end to end,
         # no dataset/scipy/binary). Gated on the exit code like vlm above.
+        add_test(NAME help_plot_h1_robustness
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/plot_h1_robustness.py --help)
+        set_tests_properties(help_plot_h1_robustness PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         add_test(NAME help_scanpath_vs_human
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/scanpath_vs_human.py --help)
         set_tests_properties(help_scanpath_vs_human PROPERTIES PASS_REGULAR_EXPRESSION "usage")

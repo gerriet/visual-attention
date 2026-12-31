@@ -501,6 +501,19 @@ void AttentionSystem::process_second_stage()
     // (rewards from a task arrive via ObjectFileStore::add_value).
     object_store_.add_value(focus->label, config_.pipeline.priority.object_value_per_selection);
   }
+  for (auto& shadow : shadows_)
+  {
+    if (const ObjectFile* sf = shadow.behavior->select_focus(object_store_, frame_index_))
+    {
+      Focus entry;
+      entry.frame = frame_index_;
+      entry.label = sf->label;
+      entry.location = sf->centroid;
+      entry.bbox = sf->bbox;
+      entry.saliency = sf->saliency;
+      shadow.scanpath.push_back(entry);
+    }
+  }
   history_.decay_and_record(has_focus_ ? current_focus_.location : cv::Point(), priority.size(), has_focus_);
   stage2_timing_.behavior_ns = ns_since(t_stage);
 
@@ -549,6 +562,10 @@ void AttentionSystem::compensate_camera()
       last_camera_shift_ = in_image;
       object_store_.displace(in_image);
       behavior_->displace(in_image);
+      for (auto& shadow : shadows_)
+      {
+        shadow.behavior->displace(in_image);
+      }
       history_.displace(in_image);
       if (!field_activity_.empty())
       {
@@ -659,10 +676,20 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
   stats.ms += annotation.ms;
 }
 
+void AttentionSystem::add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior)
+{
+  shadows_.push_back({tag, std::move(behavior), {}});
+}
+
 void AttentionSystem::reset_stage2()
 {
   object_store_.reset();
   behavior_->reset();
+  for (auto& shadow : shadows_)
+  {
+    shadow.behavior->reset();
+    shadow.scanpath.clear();
+  }
   scanpath_.clear();
   has_focus_ = false;
   frame_index_ = 0;
