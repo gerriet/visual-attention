@@ -4,6 +4,7 @@
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -27,18 +28,28 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
     return;
   }
   reject_unknown_keys(node,
-                      {"cluster_source", "camera_compensation", "camera_max_shift", "segment_fraction", "segment_min",
-                       "min_cluster_size", "segment_close", "max_cluster_fraction", "proto_objects",
-                       "proto_min_contrast", "proto_tolerance", "proto_window", "object_files"},
+                      {"cluster_source", "external_masks", "external_identity", "external_min_pixels",
+                       "camera_compensation", "camera_max_shift", "segment_fraction", "segment_min", "min_cluster_size",
+                       "segment_close", "max_cluster_fraction", "proto_objects", "proto_min_contrast",
+                       "proto_tolerance", "proto_window", "object_files"},
                       "attention_system");
   if (node["cluster_source"])
   {
     const std::string source = node["cluster_source"].as<std::string>();
-    if (source != "saliency" && source != "field")
+    if (source != "saliency" && source != "field" && source != "external")
     {
-      throw std::runtime_error("attention_system.cluster_source: '" + source + "' (known: saliency, field)");
+      throw std::runtime_error("attention_system.cluster_source: '" + source + "' (known: saliency, field, external)");
     }
-    cfg.cluster_source = source == "field" ? Config::ClusterSource::Field : Config::ClusterSource::Saliency;
+    cfg.cluster_source = source == "field"      ? Config::ClusterSource::Field
+                         : source == "external" ? Config::ClusterSource::External
+                                                : Config::ClusterSource::Saliency;
+  }
+  read_param(node, "external_masks", cfg.external_masks);
+  read_param(node, "external_identity", cfg.external_identity);
+  read_param(node, "external_min_pixels", cfg.external_min_pixels);
+  if (cfg.cluster_source == Config::ClusterSource::External && cfg.external_masks.empty())
+  {
+    throw std::runtime_error("attention_system.cluster_source: external needs external_masks: <directory>");
   }
   read_param(node, "camera_compensation", cfg.camera_compensation);
   read_param(node, "camera_max_shift", cfg.camera_max_shift);
@@ -99,12 +110,20 @@ fusion::PriorityConfig priority_for(const pipeline::PipelineConfig& pipeline)
   priority.fixed_scale = fusion::keeps_feature_scale(pipeline.fusion);
   return priority;
 }
+
+ObjectFileStore::Config store_config(const AttentionSystem::Config& config)
+{
+  ObjectFileStore::Config store = config.object_store;
+  store.identity_from_clusters =
+      config.cluster_source == AttentionSystem::Config::ClusterSource::External && config.external_identity;
+  return store;
+}
 } // namespace
 
 AttentionSystem::AttentionSystem(const Config& config)
   : config_(config),
     pipeline_(config.pipeline),
-    object_store_(config.object_store),
+    object_store_(store_config(config)),
     behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params, config.random_seed)),
     history_(priority_for(config.pipeline))
 {
@@ -126,6 +145,11 @@ AttentionSystem::AttentionSystem(const Config& config)
     throw std::runtime_error("--process-cadence full-frame only combines with controller 'attention' or 'none'");
   }
   window_rng_.seed(config_.random_seed);
+  if (config_.cluster_source == Config::ClusterSource::External &&
+      !std::filesystem::is_directory(config_.external_masks))
+  {
+    throw std::runtime_error("attention_system.external_masks: '" + config_.external_masks + "' is not a directory");
+  }
   if (config_.cluster_source == Config::ClusterSource::Field)
   {
     const pipeline::PipelineConfig& p = config_.pipeline;
@@ -354,6 +378,67 @@ std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
   return clusters;
 }
 
+std::vector<Cluster> AttentionSystem::external_clusters(const cv::Mat& saliency, const std::string& frame_stem)
+{
+  std::vector<Cluster> clusters;
+  if (saliency.empty() || frame_stem.empty())
+  {
+    return clusters;
+  }
+  const std::filesystem::path path = std::filesystem::path(config_.external_masks) / (frame_stem + ".png");
+  if (!std::filesystem::exists(path))
+  {
+    return clusters; // no label image for this frame: no objects
+  }
+  cv::Mat ids = cv::imread(path.string(), cv::IMREAD_UNCHANGED);
+  if (ids.empty() || ids.type() != CV_8UC1)
+  {
+    throw std::runtime_error("external mask " + path.string() +
+                             " must be an 8-bit single-channel label image (palette PNGs read as colour)");
+  }
+  if (ids.size() != saliency.size())
+  {
+    cv::resize(ids, ids, saliency.size(), 0, 0, cv::INTER_NEAREST); // ids must not blend
+  }
+  const cv::Mat& image = pipeline_.get_frame().image;
+  const bool have_image = !image.empty() && image.size() == saliency.size();
+  std::vector<int> pixels(256, 0);
+  for (int y = 0; y < ids.rows; ++y)
+  {
+    const uchar* row = ids.ptr<uchar>(y);
+    for (int x = 0; x < ids.cols; ++x)
+    {
+      ++pixels[row[x]];
+    }
+  }
+  const std::vector<std::string> names = feature_names();
+  for (int id = 1; id < 256; ++id)
+  {
+    if (pixels[id] == 0 || pixels[id] < config_.external_min_pixels)
+    {
+      continue;
+    }
+    const cv::Mat region = (ids == id);
+    const cv::Moments m = cv::moments(region, true);
+    Cluster cluster;
+    cluster.identity = id;
+    cluster.size = pixels[id];
+    cluster.bbox = cv::boundingRect(region);
+    cluster.centroid_exact = cv::Point2f(static_cast<float>(m.m10 / m.m00), static_cast<float>(m.m01 / m.m00));
+    cluster.centroid =
+        cv::Point(static_cast<int>(cluster.centroid_exact.x + 0.5f), static_cast<int>(cluster.centroid_exact.y + 0.5f));
+    cluster.mean_saliency = static_cast<float>(cv::mean(saliency, region)[0]);
+    if (have_image)
+    {
+      cluster.appearance = mean_colour(image, region);
+    }
+    cluster.features = feature_means(region);
+    cluster.feature_names = names; // as the other two sources: object_files.features_by_name needs them
+    clusters.push_back(cluster);
+  }
+  return clusters;
+}
+
 std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency) const
 {
   return segment(saliency, pipeline_.get_frame().image);
@@ -492,8 +577,18 @@ void AttentionSystem::process_second_stage()
   stage2_timing_.camera_ns = ns_since(t_stage);
   t_stage = SteadyClock::now();
   const cv::Mat priority = history_.apply(pipeline_.get_saliency_map().map, object_store_.active_files());
-  std::vector<Cluster> clusters =
-      config_.cluster_source == Config::ClusterSource::Field ? field_clusters(priority) : segment(priority);
+  std::vector<Cluster> clusters;
+  switch (config_.cluster_source)
+  {
+  case Config::ClusterSource::Field:
+    clusters = field_clusters(priority);
+    break;
+  case Config::ClusterSource::External:
+    clusters = external_clusters(priority, std::filesystem::path(pipeline_.get_frame().source_path).stem().string());
+    break;
+  default:
+    clusters = segment(priority);
+  }
   stage2_timing_.clusters_ns = ns_since(t_stage);
   t_stage = SteadyClock::now();
   object_store_.update(clusters, frame_index_);

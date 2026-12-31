@@ -70,6 +70,12 @@ foreach(mode attend live)
         PASS_REGULAR_EXPRESSION "selection: random' cannot take effect"
         FAIL_REGULAR_EXPRESSION "Attend complete|Live complete")
 endforeach()
+# An external object source without a mask directory fails loudly, naming the key.
+add_test(NAME external_source_needs_masks
+    COMMAND attention --attend ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --frames 1
+            --config ${CMAKE_SOURCE_DIR}/tests/configs/external_without_masks.yaml --output ${CMAKE_BINARY_DIR}/external_bad
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(external_source_needs_masks PROPERTIES PASS_REGULAR_EXPRESSION "external_masks")
 foreach(mode batch sequence attend live)
     add_test(NAME unknown_flag_rejected_${mode}
         COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-such-flag)
@@ -308,6 +314,9 @@ if(Python3_Interpreter_FOUND)
         endforeach()
         add_test(NAME help_replication
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py --help)
+        add_test(NAME help_h9_oracle
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/h9_oracle.py --help)
+        set_tests_properties(help_h9_oracle PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         set_tests_properties(help_replication PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         add_test(NAME replication_smoke
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/replication.py
