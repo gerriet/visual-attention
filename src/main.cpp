@@ -181,12 +181,12 @@ struct AttendOptions
   unsigned seed = 0;                     // random behavior / random-window generator
   std::string window_schedule;           // CSV frame,w,h for --controller random-window
   int mog2_max_rois = 8;
-  int max_frames = 0;                    // 0 = whole stream
-  bool save_frames = true;               // per-frame objects.png (off for sweeps)
-  std::string right_dir;                 // stereo: the right images of the pair sequence
-  std::string emit_trace;                // per-frame trace directory (attention-trace/v1)
-  std::vector<std::string> shadows;      // --shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]
-  std::string shadow_dir;                // --shadow-dir: one scanpath JSON per shadow behavior
+  int max_frames = 0;               // 0 = whole stream
+  bool save_frames = true;          // per-frame objects.png (off for sweeps)
+  std::string right_dir;            // stereo: the right images of the pair sequence
+  std::string emit_trace;           // per-frame trace directory (attention-trace/v1)
+  std::vector<std::string> shadows; // --shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]
+  std::string shadow_dir;           // --shadow-dir: one scanpath JSON per shadow behavior
 };
 
 // Parse "tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]" and attach it as a
@@ -197,7 +197,8 @@ void add_shadow(attention::system::AttentionSystem& sys, const std::string& spec
   const auto eq = spec.find('=');
   if (eq == std::string::npos || eq == 0)
   {
-    throw std::runtime_error("--shadow expects tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C], got '" + spec + "'");
+    throw std::runtime_error("--shadow expects tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C], got '" + spec +
+                             "'");
   }
   const std::string tag = spec.substr(0, eq);
   std::stringstream rest(spec.substr(eq + 1));
@@ -473,7 +474,8 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   {
     for (const auto& shadow : sys.shadow_runs())
     {
-      attention::io::ScanpathWriter::write_shadow(sys, shadow, (fs::path(opt.shadow_dir) / (shadow.tag + ".json")).string());
+      attention::io::ScanpathWriter::write_shadow(sys, shadow,
+                                                  (fs::path(opt.shadow_dir) / (shadow.tag + ".json")).string());
     }
   }
 }
@@ -792,7 +794,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  --attend <path>      Run the full attention system (object files + behavior) over a stream" << std::endl;
   out << "  --emit-scanpath <p>  Write the scanpath JSON (with --attend)" << std::endl;
   out << "  --shadow <spec>      (--attend, repeatable) extra IOR behavior on the same object files: " << std::endl;
-  out << "                       tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]; scanpaths go to --shadow-dir" << std::endl;
+  out << "                       tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]; scanpaths go to --shadow-dir"
+      << std::endl;
   out << "  --right <dir>        Right images of a stereo sequence (with --attend on a directory):" << std::endl;
   out << "                       the depth feature then runs on every frame" << std::endl;
   out << "  --emit-trace <dir>   Per-frame trace (attention-trace/v1): feature maps, saliency," << std::endl;
@@ -805,12 +808,15 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "                       window, default), frame (every focused frame), full-frame (ungated" << std::endl;
   out << "                       whole-frame baseline for the gated-recognition comparison)" << std::endl;
   out << "  --roi-margin <f>     Expand the focus bbox per side before recognition (default: 0.25)" << std::endl;
-  out << "  --controller <c>     Where recognition runs under --attend (H2 controls): attention (default), none" << std::endl;
+  out << "  --controller <c>     Where recognition runs under --attend (H2 controls): attention (default), none"
+      << std::endl;
   out << "                       (detector only: needs --process-cadence full-frame), mog2 (background" << std::endl;
   out << "                       subtraction gate), random-window (needs --window-schedule frame,w,h CSV)" << std::endl;
-  out << "  --process-stride <k> Full-frame detector on every k-th frame only (temporal-subsampling control)" << std::endl;
+  out << "  --process-stride <k> Full-frame detector on every k-th frame only (temporal-subsampling control)"
+      << std::endl;
   out << "  --seed <n>           Seed of --behavior random and of the random-window controller" << std::endl;
-  out << "  --mog2-max-rois <n>  Largest foreground components kept per frame by --controller mog2 (default 8)" << std::endl;
+  out << "  --mog2-max-rois <n>  Largest foreground components kept per frame by --controller mog2 (default 8)"
+      << std::endl;
   out << "  --no-save-frames     Skip per-frame objects.png in --attend (faster sweeps)" << std::endl;
   out << "  --process-size <N>   Max side of the downscaled processing frame for --live (default: 480)" << std::endl;
   out << "  --frames <N>         Stop after N frames (--attend, or --live headless with --no-display)" << std::endl;

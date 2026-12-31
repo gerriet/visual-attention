@@ -812,7 +812,8 @@ std::vector<cv::Rect> AttentionSystem::mog2_rois(const cv::Mat& image)
                              stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
     components.emplace_back(area, small_box);
   }
-  std::stable_sort(components.begin(), components.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  std::stable_sort(components.begin(), components.end(),
+                   [](const auto& a, const auto& b) { return a.first > b.first; });
   if (static_cast<int>(components.size()) > config_.mog2_max_rois)
   {
     components.resize(config_.mog2_max_rois);
@@ -870,20 +871,20 @@ void AttentionSystem::process_stream_baseline(pipeline::FrameSource& source, con
     const auto t0 = Clock::now();
     switch (config_.controller)
     {
-      case Controller::None:
-        if (frame_index_ % config_.process_stride == 0)
-        {
-          rois.emplace_back(0, 0, image.cols, image.rows);
-        }
-        break;
-      case Controller::Mog2:
-        rois = mog2_rois(image);
-        break;
-      case Controller::RandomWindow:
-        rois = window_rois(image);
-        break;
-      case Controller::Attention:
-        break;
+    case Controller::None:
+      if (frame_index_ % config_.process_stride == 0)
+      {
+        rois.emplace_back(0, 0, image.cols, image.rows);
+      }
+      break;
+    case Controller::Mog2:
+      rois = mog2_rois(image);
+      break;
+    case Controller::RandomWindow:
+      rois = window_rois(image);
+      break;
+    case Controller::Attention:
+      break;
     }
     cost_.controller_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 
@@ -1007,25 +1008,26 @@ void AttentionSystem::process_stream(pipeline::FrameSource& source, const FocusC
 
   using Clock = std::chrono::steady_clock;
   TimedSource timed(source);
-  pipeline_.process_stream(timed,
-                           [&](pipeline::AttentionPipeline& /*p*/)
-                           {
-                             const auto t_stage1_done = Clock::now();
-                             const double detector_before = cost_.detector_ms;
-                             process_second_stage();
-                             const auto t_stage2_done = Clock::now();
-                             const double stage1 = std::chrono::duration<double, std::milli>(t_stage1_done - timed.returned()).count();
-                             const double stage2 = std::chrono::duration<double, std::milli>(t_stage2_done - t_stage1_done).count();
-                             // The processors run inside the second stage but are the detector's cost, not the controller's.
-                             cost_.controller_ms += stage1 + std::max(0.0, stage2 - (cost_.detector_ms - detector_before));
-                             ++cost_.frames;
-                             cost_.frame_pixels += static_cast<long long>(pipeline_.get_frame().image.total());
-                             if (on_frame)
-                             {
-                               on_frame(*this);
-                             }
-                             ++frame_index_;
-                           });
+  pipeline_.process_stream(
+      timed,
+      [&](pipeline::AttentionPipeline& /*p*/)
+      {
+        const auto t_stage1_done = Clock::now();
+        const double detector_before = cost_.detector_ms;
+        process_second_stage();
+        const auto t_stage2_done = Clock::now();
+        const double stage1 = std::chrono::duration<double, std::milli>(t_stage1_done - timed.returned()).count();
+        const double stage2 = std::chrono::duration<double, std::milli>(t_stage2_done - t_stage1_done).count();
+        // The processors run inside the second stage but are the detector's cost, not the controller's.
+        cost_.controller_ms += stage1 + std::max(0.0, stage2 - (cost_.detector_ms - detector_before));
+        ++cost_.frames;
+        cost_.frame_pixels += static_cast<long long>(pipeline_.get_frame().image.total());
+        if (on_frame)
+        {
+          on_frame(*this);
+        }
+        ++frame_index_;
+      });
 }
 
 } // namespace system

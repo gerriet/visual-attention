@@ -68,8 +68,8 @@ void ScanpathWriter::write_shadow(const system::AttentionSystem& sys, const syst
   {
     const auto& f = scanpath[i];
     out << "    {\"frame\": " << f.frame << ", \"label\": " << f.label << ", \"x\": " << f.location.x
-        << ", \"y\": " << f.location.y << ", \"saliency\": " << format_float(f.saliency) << ", \"bbox\": ["
-        << f.bbox.x << ", " << f.bbox.y << ", " << f.bbox.width << ", " << f.bbox.height << "]}"
+        << ", \"y\": " << f.location.y << ", \"saliency\": " << format_float(f.saliency) << ", \"bbox\": [" << f.bbox.x
+        << ", " << f.bbox.y << ", " << f.bbox.width << ", " << f.bbox.height << "]}"
         << (i + 1 < scanpath.size() ? "," : "") << "\n";
   }
   out << "  ]\n}\n";
@@ -194,17 +194,17 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
     const char* controller = "attention";
     switch (sys.config().controller)
     {
-      case system::AttentionSystem::Controller::None:
-        controller = "none";
-        break;
-      case system::AttentionSystem::Controller::Mog2:
-        controller = "mog2";
-        break;
-      case system::AttentionSystem::Controller::RandomWindow:
-        controller = "random-window";
-        break;
-      case system::AttentionSystem::Controller::Attention:
-        break;
+    case system::AttentionSystem::Controller::None:
+      controller = "none";
+      break;
+    case system::AttentionSystem::Controller::Mog2:
+      controller = "mog2";
+      break;
+    case system::AttentionSystem::Controller::RandomWindow:
+      controller = "random-window";
+      break;
+    case system::AttentionSystem::Controller::Attention:
+      break;
     }
     out << "], \"controller\": \"" << controller << "\", \"frames\": " << cost.frames
         << ", \"frame_pixels\": " << cost.frame_pixels << ", \"detector_calls\": " << cost.detector_calls

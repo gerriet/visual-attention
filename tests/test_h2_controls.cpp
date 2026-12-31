@@ -118,8 +118,7 @@ TEST_CASE("random behavior: reproducible per seed, different across seeds, dwell
   CHECK(first == second);
 }
 
-TEST_CASE("strided full-frame runs the detector on ceil(N/k) frames, with no controller cost",
-          "[system][h2-controls]")
+TEST_CASE("strided full-frame runs the detector on ceil(N/k) frames, with no controller cost", "[system][h2-controls]")
 {
   const int n = 50;
   for (int k : {1, 3, 8, 16, 32})
