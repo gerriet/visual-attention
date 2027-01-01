@@ -97,6 +97,12 @@ Per frame of the stream:
   motion, field dynamics and tracking compose cleanly.
 - **Determinism**: fixed iteration counts and seeded synthetic fixtures make the
   golden tests reproducible.
+- **The profile decides, and the output says what ran.** A key without effect
+  in the mode is an error, the second stage's choices are profile keys that the
+  command line overrides, and every output carries a `provenance` object with
+  the git revision, the command line, the seed and the resolved configuration
+  with its hash ([INTERCHANGE_FORMAT.md](INTERCHANGE_FORMAT.md), "Provenance").
+  `--print-config` shows that configuration without running.
 - **Two test layers**: C++ characterization goldens (map tolerances) and
   behavioural scanpath goldens (position/order tolerance) — the actual
   replication bar.

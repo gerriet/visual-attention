@@ -175,6 +175,35 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 
 Every binary answers `--help`.
 
+### Profiles
+
+A profile (`configs/*.yaml`) says what a run computes, and the run holds it to
+that:
+
+- **A key that has no effect in the mode is refused**, with the reason and
+  where the setting lives instead. Under `--attend` and `--live` the second
+  stage picks the focus from object files, so a first-stage `selection` (other
+  than `nms` or `none`) and a `peaks:` section are refused there; a profile with
+  an `attention_system:` section is refused where no second stage runs.
+  `selection: none` is the first stage selecting nothing, which is what the
+  second stage needs.
+- **The second stage's choices are profile keys**: `attention_system:
+  {behavior, ior: {radius, strength, decay, object_cap}, processors,
+  process_cadence, roi_margin, controller, ...}`. The command-line options of
+  the same names override them.
+- **`--print-config`** prints the configuration a command resolves to, with
+  every default written out, and runs nothing. The text loads as a profile.
+- **Every run says what produced it**: git revision, build, command line,
+  seed, and that resolved configuration with its SHA-256, inside each result,
+  scanpath and trace file, and as `attention_run.json` beside the pictures of a
+  mode that writes pictures
+  ([docs/INTERCHANGE_FORMAT.md](docs/INTERCHANGE_FORMAT.md), "Provenance").
+
+```bash
+./build/attention --attend clip.avi --config configs/attend.yaml --behavior object-ior --print-config
+./build/attention --version
+```
+
 ### Evaluation layer
 
 The studies live in Python on top of the interchange format (see

@@ -15,7 +15,9 @@ What is no longer here:
   the key, the controls were redone
   ([`docs/H2_CONTROLS_REDONE.md`](../H2_CONTROLS_REDONE.md)), and
   [`docs/GATED_RECOGNITION.md`](../GATED_RECOGNITION.md) carries a correction.
-  Section 3 has what remains of the cause.
+- The cause behind it, keys that a mode accepts and ignores: since January
+  2027 a mode refuses them ([`docs/FIXES_2026-12.md`](../FIXES_2026-12.md),
+  under SYS-1). Section 3 has what that rule leaves out.
 
 Each finding says how it was established: **run** (reproduced by running the
 code), **read** (established by reading; the failing scenario was not
@@ -120,16 +122,23 @@ that, and no shipped profile except the two `*_fixed_scale.yaml` files uses it.
 Details and tables: `docs/FIXED_SCALE_FUSION.md`, sections "Left unconverted",
 "Real footage with empty stretches" and "Recommendation".
 
-## 3. Keys that are known and ignored (SYS-1, rest; ✓)
+## 3. Keys that are known and ignored: what the rule leaves out (SYS-1, rest)
 
-Under `--attend` the second stage builds its regions by segmenting the fused
-saliency map and never reads the pipeline's peaks. `selection: random` is now
-refused there. The same inertness still holds for `selection: ior` and for the
-peak budget, both set in `configs/control_motion_roi.yaml`, and nothing says
-so. The config loader rejects unknown keys but not keys that are known and
-inert in the current mode, and no test checks that any `--attend` consumer uses
-what `selection:` produces. The pipeline also runs peak selection on every
-frame in that mode and throws the result away (ARCH-14).
+A mode now refuses the keys no part of it reads (`docs/FIXES_2026-12.md`, under
+SYS-1). The rule works at the level of the mode. Below it, a key can still be
+set and ignored:
+
+| What | Failure scenario | How known |
+|---|---|---|
+| A selection strategy does not read every `peaks` key, and the unread ones are accepted. `peaks.ior_strength` under `neural-field` on a single image is one, and the frozen `configs/thesis/thesis.yaml` sets it | The file suggests an inhibition strength that nothing applies. Refusing it would refuse a frozen profile in its own mode | run |
+| `nms`, `ior` and `none` accept any `selection_params` | A parameter meant for another strategy is carried along without effect | read |
+| `peaks.enable_ior` is ignored when `pipeline.selection` is set | Two keys say different things and the older one loses without a message | read |
+| `output.save_saliency` is parsed and read by nothing | Setting it to `false` changes nothing | read |
+| `--process-size` of the live demonstrator is not a profile key | The setting that decides the live frame cost is not in the resolved configuration, only in the recorded command line | read |
+| The provenance names the input and does not hash it | Two runs on different files of one name are not told apart | read |
+| The Python models' interchange files, the scripts in `eval/exploratory/`, `replication.py` and `tools/bench_*` write no provenance | Their outputs still do not say what produced them | read |
+| Three studies reuse cached work without `--resume` (`h7_baselines.py`, `dynamic_ior_robustness.py`, `recognition_scheduler.py`). On a changed binary or profile they print a note and record it, and do not stop | A table can still mix two binaries, now with a record of it (`eval/README.md`) | read |
+| The order of detections inside one `hog-person` annotation differs between two runs of one binary (3 of 40 annotations on `vtest.avi`) | A byte comparison of two scanpath files fails although the runs agree | run |
 
 ## 4. The identity core: object files and recognition
 
@@ -157,7 +166,7 @@ describes the tracked object.
 
 | ID | What | Failure scenario | How known |
 |---|---|---|---|
-| CORE-5 (rest) | Unknown-key rejection is partial: `nms` and `ior` accept any `selection_params`; the second stage's field reuses the pipeline's `selection_params`, so `cluster_source: field` with a non-field `selection` throws; behaviour, IOR parameters, processors and cadence exist only on the command line | A config file does not define an experiment. No value other than `location_history_radius` is range-checked; weight keys that match no feature are a silent no-op | read |
+| CORE-5 (rest) | Values are hardly checked: no value other than `location_history_radius` is range-checked, and weight keys that match no feature are a silent no-op (the keys themselves: section 3) | A typing error in a feature name or a weight of the wrong sign runs without a message | read |
 | CORE-8 | In `--batch`, `reset_state()` is the last statement of the success callback | An exception after `process()` skips it; the next still inherits the previous image's field activity and IOR | read ✓ |
 | CORE-9 | `--sequence` always adds onset; `--attend` only when no config is given | Same config, same stream, different feature set in two modes | read ✓ |
 | CORE-10 | Kalman-MOT gates by Euclidean distance and ignores the covariance; association is greedy; `dt` is fixed at one frame; the track id is discarded on output | Nearby objects swap ids. The backend is described as "gated data association" | read |
@@ -174,9 +183,6 @@ EVAL-17) are in the appendix notes.
 
 The suite passes. Several tests would pass with the feature broken:
 
-- No test checks that `selection:` changes `--attend` output. That is how the
-  inert random control shipped; the only guard since is the refusal of
-  `selection: random`.
 - `test_kalman_mot.cpp` "follows a moving blob" accepts ±12 px on a blob of
   radius 12: the raw detection passes with no filter at all.
 - `test_normalization` feeds the selector an unnormalised map directly, so the

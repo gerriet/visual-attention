@@ -488,6 +488,17 @@ changed, how it was measured and what was checked is in
   that compares hashes has to pin the thread count.
 - **Not re-measured:** the `--live` figures of the previous section, and with
   them the M8 target of 25 frames per second at VGA processing size.
+- **One `--live` figure since (2027-01), for a change, not as a benchmark.**
+  The live profile configured a neural field as the first stage's selection.
+  The demonstrator takes its focus from object files, so the field ran on every
+  frame and reached no frame of the output. With `selection: none` in its place
+  `vtest.avi` (768×576, processing size 480, 150 frames, headless, whole
+  process including the PNG writes, median of 7 interleaved runs, all cores)
+  goes from 16.2 to 15.2 ms per frame with `configs/live.yaml` and from 24.9 to
+  20.2 ms without a profile; all 150 frames are identical before and after.
+  Non-maximum suppression in place of the field was slower than the field
+  (19.5 against 16.0 ms per frame in the live feature set, same output), which
+  is not explained and is why the profile selects nothing instead.
 
 For scale, from the gated-recognition study: a full-frame pass of the HOG
 person detector on `vtest.avi` takes 9 to 13 ms, about what the whole

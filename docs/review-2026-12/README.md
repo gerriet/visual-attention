@@ -38,6 +38,8 @@ effect.
 | The direction: the allocation result first, the video-language result later | [`docs/V3_ROADMAP.md`](../V3_ROADMAP.md) |
 | Binaries that abort at launch on macOS with Homebrew's OpenCV | Build section of the top-level README |
 | The code of the review's experiments is in the repository | ["Where the experiment code is"](#where-the-experiment-code-is), below |
+| A run is described by its outputs: git revision, build, command line, seed and the resolved configuration with its hash in every result, scanpath and trace file and beside the pictures of the other modes; the matching record in the study summaries, and `--resume` stops across a changed binary or profile | [`docs/INTERCHANGE_FORMAT.md`](../INTERCHANGE_FORMAT.md), "Provenance"; [`eval/README.md`](../../eval/README.md) |
+| The profile decides: the second stage's choices are profile keys, and a key without effect in the mode is refused | "Profiles" in the top-level README; [`docs/FIXES_2026-12.md`](../FIXES_2026-12.md), under SYS-1 |
 
 All experiments of the review are exploratory: one session, analysis choices
 made along the way, seed blocks that are now spent. None has been repeated as a
@@ -56,8 +58,9 @@ confirmatory run.
 - The label memory is a vote counter that never reopens a settled label, and
   nothing detects that a recognised label no longer describes the tracked
   object.
-- Configuration keys that a mode ignores are accepted in silence, and several
-  tests would pass with the feature broken.
+- Several tests would pass with the feature broken.
+- Below the level of the mode a key can still be set and ignored, for example
+  a peak parameter the chosen selection strategy does not read.
 
 ### Weak design and architecture → [ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -69,7 +72,6 @@ confirmatory run.
 - An object file cannot hold an identity: three floats of mean colour, vote
   counts, no uncertainty, no record of tracking events.
 - Objects come from one place, a threshold on the saliency map.
-- A run is not described by its outputs.
 
 ### Efficiency → [`docs/PERFORMANCE_2026-12.md`](../PERFORMANCE_2026-12.md)
 
@@ -110,9 +112,10 @@ recognition.
 
 ### What to do next → [ROADMAP.md](ROADMAP.md)
 
-In one line: make runs describe themselves, replace the vote counter by a
-belief, give the second stage real objects, and only then build the scheduler
-and measure the claim the project is about, with the controller on the bill.
+In one line: finish the guard rails for experiments, replace the vote counter
+by a belief, give the second stage real objects, and only then build the
+scheduler and measure the claim the project is about, with the controller on
+the bill.
 
 ## Where the experiment code is
 

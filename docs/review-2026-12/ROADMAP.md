@@ -52,23 +52,18 @@ changes the files the experiment code touches and the third needs the seed the
 second records:
 
 1. The experiment code in the repository. Done.
-2. The configuration decides, and every output says what ran: the first two
-   points below.
-3. Guard rails for experiments: the seed registry, the tests that cannot fail,
-   and the four rules.
+2. The configuration decides, and every output says what ran. Done: every
+   output carries the git revision, the command line, the seed and the resolved
+   configuration with its hash; behaviour, processors, cadence and inhibition
+   parameters are profile keys; a key without effect in the mode is an error
+   (`docs/INTERCHANGE_FORMAT.md`, "Provenance"; `docs/FIXES_2026-12.md`, under
+   SYS-1). What it leaves out is in [BUGS.md](BUGS.md), section 3.
+3. Guard rails for experiments: the three points below.
 
-- **Runs that describe themselves.** Every output carries the git revision, a
-  hash of the resolved configuration, the seed and the command line. Behaviour,
-  processors, cadence and inhibition parameters move from the command line into
-  the configuration ([ARCHITECTURE.md](ARCHITECTURE.md), ARCH-8 and 9). Which
-  profile the H8 confirmatory run used had to be asked of the author; no output
-  records it.
-- **Keys that are known but inert in the current mode become errors**
-  ([BUGS.md](BUGS.md), section 3). The random control ran for months as
-  something else because `selection` is silently ignored under `--attend`.
 - **A seed registry.** A confirmatory run refuses a seed block that any earlier
   run has used. The blocks spent by this review are listed in
-  [README.md](README.md).
+  [README.md](README.md). The seed of a run is in its outputs since the second
+  pull request, which is what the registry reads.
 - Repair the tests that cannot fail ([BUGS.md](BUGS.md), section 6).
 - Adopt four rules for every new experiment, because each would have caught one
   of this review's findings:
