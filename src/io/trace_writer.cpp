@@ -1,5 +1,6 @@
 #include "attention/io/trace_writer.h"
 #include "attention/io/json_number.h"
+#include "attention/io/provenance.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -283,6 +284,9 @@ void TraceWriter::finish(const system::AttentionSystem& sys)
   out << "  \"schema\": \"attention-trace/v1\",\n";
   out << "  \"generator\": {\"name\": \"attention-framework\", \"behavior\": \"" << escape_json(sys.config().behavior)
       << "\"},\n";
+  const unsigned seed = sys.config().random_seed;
+  out << "  \"provenance\": " << provenance_json(system::AttentionSystem::config_yaml(sys.config()), &seed, "  ")
+      << ",\n";
   out << "  \"frames\": " << frames_ << ",\n";
   if (frame_size_.width > 0)
   {

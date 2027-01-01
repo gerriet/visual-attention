@@ -11,7 +11,11 @@
 # keeps in separate profiles, and it is free to change.
 pipeline:
   fusion: weighted-sum
-  selection: neural-field
+  # The field is the second stage's (cluster_source: field, below), which reads
+  # its parameters from selection_params. The first stage selects nothing of its
+  # own: until January 2027 this said neural-field, which ran a second, identical
+  # field on every frame that nothing read.
+  selection: none
   selection_params:
     alpha: 0.33
     beta: 30.0

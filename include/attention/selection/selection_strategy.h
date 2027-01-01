@@ -55,9 +55,11 @@ class SelectionStrategy
 /**
  * Create a selection strategy by name.
  * @param name "nms" (dilation-based non-maximum suppression),
- *             "ior" (sequential winner-take-all with Gaussian inhibition), or
+ *             "ior" (sequential winner-take-all with Gaussian inhibition),
  *             "neural-field" (2D Amari field dynamics, ported from the
- *             dissertation's nf2d)
+ *             dissertation's nf2d), "neural-field-3d", "kalman-mot",
+ *             "normalization", "random" (a control), or "none" (no peaks: for
+ *             the modes whose second stage selects)
  * @param params Shared selection parameters
  * @param strategy_params Strategy-specific YAML params (may be a null node);
  *                        see each strategy's header for its keys

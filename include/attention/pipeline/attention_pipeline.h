@@ -103,7 +103,7 @@ struct PipelineConfig
 
   // Strategy names
   std::string fusion = "weighted-sum";
-  std::string selection = ""; // "nms", "ior", "neural-field"; empty = derive from enable_ior
+  std::string selection = ""; // a name create_selection_strategy() knows; empty = derive from enable_ior
 
   // Priority-map channels (M17): top-down task relevance applied after fusion
   // (the history channels in the same struct are consumed by the

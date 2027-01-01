@@ -27,6 +27,20 @@ namespace
 {
 
 /**
+ * No selection: the pipeline stops at the saliency map. For the modes whose
+ * second stage chooses the focus from object files (--attend, --live), where
+ * the first stage's peaks have no reader. It is not free to run "nms" there
+ * instead: measured in the live profile on a 768x576 stream, 3.7 ms a frame.
+ */
+class NoSelection : public SelectionStrategy
+{
+ public:
+  std::string name() const override { return "none"; }
+
+  std::vector<core::Peak> select(const cv::Mat& /*map*/, core::RunState& /*state*/) const override { return {}; }
+};
+
+/**
  * Dilation-based non-maximum suppression with adaptive downsampling for
  * large maps. Peaks come out sorted by value, descending.
  */
@@ -249,6 +263,13 @@ using config::reject_unknown_keys;
 std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& name, const SelectionParams& params,
                                                              const YAML::Node& strategy_params)
 {
+  if (name == "none")
+  {
+    // As for nms, selection_params are not checked here: with
+    // attention_system.cluster_source: field they are the second stage's
+    // field parameters and not this strategy's.
+    return std::make_unique<NoSelection>();
+  }
   if (name == "nms")
   {
     return std::make_unique<NmsSelection>(params);
@@ -353,8 +374,9 @@ std::unique_ptr<SelectionStrategy> create_selection_strategy(const std::string& 
     read_param(strategy_params, "ior_decay", ns.ior_decay);
     return std::make_unique<NormalizationSelection>(params, ns);
   }
-  throw std::runtime_error("Unknown selection strategy '" + name +
-                           "'. Available: nms, ior, random, neural-field, neural-field-3d, kalman-mot, normalization");
+  throw std::runtime_error(
+      "Unknown selection strategy '" + name +
+      "'. Available: nms, ior, random, neural-field, neural-field-3d, kalman-mot, normalization, none");
 }
 
 } // namespace selection

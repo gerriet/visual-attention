@@ -9,9 +9,14 @@
 # The onset feature already is the frame-difference detector (rectified positive
 # change in edge energy), so the arm is a config, not new code. Everything else
 # is off: this is motion and nothing but motion.
+#
+# For --attend, where the focus comes from object files. Until January 2027 this
+# file also set `selection: ior` and a peak budget. Neither has an effect in that
+# mode (docs/FIXES_2026-12.md, under SYS-1), and both are refused there now,
+# so they are gone; the arm computes what it always did.
 pipeline:
   fusion: weighted-sum
-  selection: ior
+  selection: none
 features:
   onset:
     weight: 1.0
@@ -27,9 +32,5 @@ features:
     enabled: false
   symmetry:
     enabled: false
-peaks:
-  max_count: 10
-  min_distance: 50
-  threshold: 0.05
 output:
   display: false
