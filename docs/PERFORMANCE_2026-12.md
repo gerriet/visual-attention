@@ -1,13 +1,17 @@
 # First-stage performance, December 2026
 
-Branch `perf/first-stage`. Measure first, then change. Companion to
-`docs/PERFORMANCE.md`, which is not edited here (proposed edits at the end).
+Written on the branch `perf/first-stage`, which is on `main` since 2026-12-26.
+Measure first, then change. Companion to `docs/PERFORMANCE.md`, which has the
+current figures. The report was written by the AI agent that did the work
+during the December 2026 audit; the section "Rerun on a quiet machine" was
+added by the audit's main session ("I" there is that session).
 
 **Read this first: every timing below was taken while the machine was heavily
 oversubscribed** (load average 40 to 200 on 18 cores, other agents' batches). Wall
 times carry that noise; the "min" columns approximate a quiet machine, and CPU time
 per frame is the steadier number. The numbers are marked *(under load)* and are meant
 to be replaced: `tools/bench_all.py quick` (below) re-measures the before/after table.
+The addendum and the rerun that follow were measured on the idle machine.
 
 ## Addendum, 2026-12-26: the all-core figure was a race
 
@@ -42,6 +46,88 @@ on 120 frames of vtest under `configs/attend.yaml`, `configs/thesis/attend_field
 and `configs/attend_identity.yaml`, and on the four sample stills under the default,
 modern and thesis profiles. Three of 360 scanpath saliency values differ in the sixth
 digit, from the symmetry change described under "Optimisations".
+
+## Rerun on a quiet machine (2026-12-25)
+
+On the otherwise idle machine (18 cores, 6 fast and 12 slower; load average 4
+to 6). Rows for the default, modern and attend_field profiles at 640×480 and on
+`vtest.avi` come from `tools/bench_all.py quick`, three processes of the
+baseline binary interleaved with three of the optimised one. The rows for the
+attend profile with its second stage and the 1080p rows were run by hand with
+the same two binaries. The optimised binary is the one **before** the fix of
+the addendum above, so its all-core column still shows the race: where a best
+process is given, most processes were slow and some fast.
+
+**Wall time per frame, median, in ms** (baseline → optimised):
+
+| Profile | Input | One thread | All 18 cores, before the race fix |
+|---|---|---|---|
+| default | 640×480 still | 86 → 38 (2.3×) | 88 → 15 (5.8×) |
+| default | `vtest.avi`, 768×576 | 88 → 30 (3.0×) | 90 → 23 (3.9×; best process 6.6) |
+| modern | 640×480 still | 67 → 31 (2.1×) | 69 → 26 (2.6×; best process 9.9) |
+| modern | `vtest.avi` | 67 → 31 (2.1×) | 68 → 9 (7.6×) |
+| attend_field | 640×480 still | 76 → 38 (2.0×) | 78 → 18 (4.3×) |
+| attend_field | `vtest.avi` | 71 → 31 (2.3×) | 73 → 9 (8.3×) |
+| attend, with second stage | `vtest.avi` | 84 → 30 (2.8×) | 84 → 23 (3.6×; best process 6.5) |
+| default | 1920×1080 still | 147 → 45 (3.3×) | 150 → 21 (7.3×) |
+| attend, with second stage | 1920×1080 still | 192 → 49 (4.0×) | 185 → 24 (7.7×) |
+
+| Stage, one thread | Baseline | Optimised |
+|---|---|---|
+| symmetry | 62 ms | 26 to 27 ms |
+| Gabor bank (default profile, 640×480 / 768×576) | 14 / 24 ms | 1.1 / 1.4 ms |
+| second-stage clusters (attend_field, `vtest.avi`) | 7.2 ms | 2.6 ms |
+| Gabor bank at 1080p | 82 ms | 7.2 ms |
+| second-stage clusters at 1080p (attend) | 128 ms | 11.6 ms |
+| CPU time per frame, default profile, all cores | 257 ms | 82 ms |
+
+The baseline gained nothing from more cores and burned three times the CPU when
+given them (257 against 91 ms). On one thread symmetry is still 26 of the
+30 ms.
+
+**The race, five processes each** (all cores, wall ms per frame):
+
+| Case | Optimised, `parallel_for_` | Optimised, own threads |
+|---|---|---|
+| default, `vtest.avi` | 22.9, 22.8, 8.1, 23.0, 15.3 | 7.8, 7.9, 7.8, 7.8, 7.9 |
+| default, 640×480 still | 15.0, 16.3, 14.9, 15.2, 15.0 | 15.8, 15.8, 16.0, 15.9, 15.9 |
+| modern, `vtest.avi` | 9.1, 9.0, 9.1, 9.0, 9.1 | 10.0, 10.0, 10.0, 10.0, 10.1 |
+| modern, 640×480 still | 26.0, 26.1, 26.1, 26.1, 26.1 | 10.7, 10.8, 10.8, 10.7, 10.8 |
+| thesis attend profile, first stage only, `vtest.avi` | 6.1, 6.2, 6.2, 6.2, 6.1 | 7.2, 7.3, 7.2, 7.2, 7.1 |
+| attend, with second stage, `vtest.avi` | 22.9, 22.8, 23.0, 22.9, 23.0 | 7.8, 7.9, 7.7, 7.8, 7.9 |
+| default, 1920×1080 still | 20.8, 20.3, 20.8, 20.2, 20.4 | 21.5, 21.6, 21.5, 21.5, 21.6 |
+| attend, with second stage, 1920×1080 still | 24.4, 23.9, 24.4, 24.1, 23.9 | 24.5, 24.6, 24.6, 24.6, 24.6 |
+
+A process is fast or slow for nearly its whole run. With symmetry as the only
+feature the loop always took the fast path; the OpenMP thread count and wait
+policy made no difference; giving the loop its own threads removed the slow
+mode. Own threads cost about 1 ms where the race was being won, because they
+are started for every band of every frame; a small persistent pool would remove
+that. The 1080p rows do not move: there the time is in the features that scale
+with pixels, not in symmetry. The same trap waits for any other feature that
+uses `cv::parallel_for_` from a feature thread; the Gabor bank avoids it only
+because it runs before the feature threads start.
+
+**What I verified on the optimised binary.**
+
+- All 66 tests of the branch passed in my rerun (the 65 of the baseline and a help
+  test for the new binary). No golden was regenerated and no thesis config changed.
+- Fixation positions are identical between the baseline and the optimised
+  binary on 12 still-image cases (default, modern, thesis and attend profiles
+  on three images); the saliency maps differ by at most one step of the 16-bit
+  output.
+- Second-stage scanpaths are identical on 80 frames of `vtest.avi` for
+  `configs/attend.yaml` and `configs/thesis/attend.yaml` (same frame, label,
+  position and box on 80 of 80).
+- `bench_all.py equiv` against the baseline reports 138 of 156 cases as
+  different. That is the sparse-sum change: every profile that uses symmetry
+  now differs in the last digits (at most 3.6e-7 on maps in [0, 1]), and the
+  hash cannot tell 1e-7 from a real change. In the case I opened, every
+  feature map other than symmetry hashes the same. The "bit-identical" labels
+  under "Optimisations" below are from builds before the sparse-sum change went
+  in; I could not repeat them on the final binary. For hash equality as a
+  regression check, keep the sparse sums behind an option, or compare maps with
+  a tolerance.
 
 ## Method and limits
 
@@ -98,7 +184,7 @@ Wall time of `process()` (plus the second stage with `--attend`); `cpu` is proce
 | attend_field | 1080p | 128 / 101 | 133 | 89 | 0 | 16 | 7.5 |
 | attend_field | vtest | 115 / 74 | 120 | 99 | 0 | 10 | 1.4 |
 
-Full per-stage and per-feature tables for every cell: `results/review-2026-12/summaries/14_perf_summary.json` in the main checkout
+Full per-stage and per-feature tables for every cell: `14_perf_summary.json` of the audit's result files, which are not in the repository
 (`baseline`), or `tools/bench_table.py` on a `bench_all.py baseline` result.
 
 ### Where the time goes
@@ -437,6 +523,8 @@ to 15 px at 3 scales) and global min-max normalisation widen what must be recomp
 
 ## Next, ranked
 
+0. Give the features one shared thread pool, so that no feature depends on winning OpenCV's
+   (see the addendum), and symmetry stops starting threads for every band of every frame.
 1. NMS selection takes 12.7 ms at 640x480 stills against 1.4 ms on vtest: find out why (peak count?
    `distanceTransform`/dilation on the full mask) before anything else in `selection`.
 2. Neural-field selection: time the DoG `filter2D` (41x41 at 128 px, up to 50 cycles) and the per-frame
@@ -451,15 +539,14 @@ to 15 px at 3 scales) and global min-max normalisation widen what must be recomp
 7. `Frame::compute_pyramids` builds an RGB float pyramid even when no feature reads it (not measured as
    significant: pyramid stage 0.6 ms at 640x480, 4 ms at 1080p).
 
-## Proposed edits to `docs/PERFORMANCE.md`
+## Edits to `docs/PERFORMANCE.md`
 
-- "Known gap: untimed per-frame work": replace with this document's result: Gabor banks and the second
-  stage were the untimed work; `PipelineTiming::ns` and `second_stage_timing()` now cover them.
-- Remove "caching Gabor banks across frames" as a candidate (responses depend on the image); the fix was skipping
-  unread levels.
-- Add to the v2 table: the measured per-profile ms/frame from the *Before/after* section.
-- Note that symmetry, not feature count, sets the stage-1 latency, and that stage-1 outputs are only
-  reproducible to 1 ulp with more than one OpenCV thread.
+Applied on 2026-12-29, as its section "Current performance (2026-12)": the untimed per-frame work
+is named (Gabor banks and the second stage; `PipelineTiming::ns` and `second_stage_timing()` now cover
+them), "caching Gabor banks across frames" is withdrawn as a candidate (responses depend on the image;
+the fix was skipping unread levels), the per-profile figures are given, and it is noted that symmetry,
+not the feature count, sets the stage-1 latency and that stage-1 outputs are reproducible only to one
+unit in the last place with more than one OpenCV thread.
 
 ## Files
 

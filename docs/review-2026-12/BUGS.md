@@ -1,0 +1,192 @@
+# Open findings: bugs and errors
+
+The defects found by the December 2026 review that are still in the code. The
+review read the tree at `c44a261`; this list was cut down on 2026-12-29 to
+what `main` still contains.
+
+What is no longer here:
+
+- Fifteen findings were fixed, each with a regression test:
+  [`docs/FIXES_2026-12.md`](../FIXES_2026-12.md).
+- The proof that sensor noise becomes full salience, and the opt-in fusion
+  that answers it: [`docs/FIXED_SCALE_FUSION.md`](../FIXED_SCALE_FUSION.md).
+  Section 2 below lists what that fusion leaves open.
+- The H2 "random" control that never ran random regions: `--attend` now refuses
+  the key, the controls were redone
+  ([`docs/H2_CONTROLS_REDONE.md`](../H2_CONTROLS_REDONE.md)), and
+  [`docs/GATED_RECOGNITION.md`](../GATED_RECOGNITION.md) carries a correction.
+  Section 3 has what remains of the cause.
+
+Each finding says how it was established: **run** (reproduced by running the
+code), **read** (established by reading; the failing scenario was not
+executed), or **likely** (reading suggests it). Twelve of the entries were
+looked up again on `main` on 2026-12-29 and are marked ✓; the others stand as
+the review left them. IDs (SYS, CORE, FEAT, EVAL, ARCH) match the raw notes in
+[appendix/](appendix/).
+
+## 1. Study scripts: what a published number rests on
+
+The verdicts these touch are worded accordingly in
+[`docs/STATUS.md`](../STATUS.md) since 2026-12-27. The scripts are unchanged.
+
+### H4: the human scanpaths keep the pre-trial fixation (EVAL-1, run ✓)
+
+`eval/datasets/mit1003.py` runs the fixation filter over the whole raw gaze
+stream. MIT1003 trials start on a central fixation cross and nothing drops it
+(the COCO-Search18 adapter does drop it). 97% of 898 sampled scanpaths begin at
+the centre, so the constant-centre baseline gets one matching fixation for
+free. Measured in [`docs/H4_CENTRE_BIAS.md`](../H4_CENTRE_BIAS.md): about a
+fifth of the matched-length gap to the centre baseline, and the verdict stands.
+Fix: drop the first fixation in the adapter and regenerate the H4 table.
+
+### H4 face follow-up: the face arm is graded by its own detector (EVAL-2, read)
+
+`eval/face_coverage.py` takes its "faces" from the model's own face channel
+(the level set of the Gaussian blobs the channel paints) and then scores the
+arm with that channel against them. "+0.216, past the human rate" shows the
+channel is wired in, not that the model looks at faces the way people do.
+Human looks at faces the detector misses are invisible to the measure. There
+is no random or centre floor, although faces are central. The human number uses
+all fixations of a 3 s trial against 10 model fixations. Fix: independent face
+boxes, plus a random and a centre baseline scored against the same boxes.
+
+### H7: unequal budgets, unpaired statistics, development seeds (EVAL-7, read ✓)
+
+- The uniform-frames budget is computed from the nominal K. The crop arms send
+  at most K crops and stop early when nothing new is found, with no padding. The
+  headline compares unequal token budgets.
+- The confidence interval resamples questions (six per scene, clustered),
+  unpaired per arm. No VLM study uses `paired_bootstrap`.
+- `--seed0` defaults to 0, the development seeds; nothing guards a confirmatory
+  run.
+- `location_picks` never forgets, so the location-keyed baseline is weaker than
+  any spatial memory one would build on purpose.
+
+The baselines that were missing exist on the branch `exp/h7-baselines` and
+their result is in [`docs/H7_BASELINES.md`](../H7_BASELINES.md).
+
+### H8: tuning leak and non-random samples (EVAL-8, read ✓)
+
+- `--tune --with-prior` builds the category prior from the whole training split
+  and scores on training trials, so each scored trial's own target box is inside
+  its prior. The choice of `t` is unaffected; any tune-phase "weights + prior
+  versus prior" number is.
+- `--example-seed` defaults to `None`: the learning examples are the first ten by
+  file name, which is what commit "sample the learning examples" set out to end.
+  The documented commands do not pass the flag.
+- Validation trials are the first 150 of the sorted list, not a random sample,
+  and not the same sample `coco_search.py` uses.
+- The mismatched-weights control is one alphabetical rotation, a single draw
+  from the null.
+
+### Smaller ones
+
+| ID | What | Effect | How known |
+|---|---|---|---|
+| EVAL-11 | `eval/gated_recognition.py` counts detector pixels and milliseconds only | The attention pipeline is charged nothing. The split into detector and controller time exists on the branch `exp/h2-controls` | read ✓ |
+| EVAL-5 | `thesis-stoch-best` picks the best of ten samples by the test metric against the same observers | An oracle-selected arm printed as a peer; can exceed the ceiling by construction | read ✓ |
+| EVAL-9 | The COCO human baseline bootstraps subject × trial as independent | Interval too narrow | read |
+| EVAL-12 | `--resume` keys rows by id with no config or binary hash, in several scripts | A resumed run silently mixes versions | read ✓ |
+| CORE-7 (rest) | The result JSON records neither selection parameters, the priority section nor the seed | A result cannot be traced to its configuration | read |
+| EVAL-6 (rest) | `eval/datasets/vstar.py` does not shuffle the answer options (the HR-Bench adapter does); the `vlm_video*.py` scripts do not store the raw reply | A model's preference for the first option is not averaged out: always answering A scores 37% on V\*Bench (71 of 191 items). Earlier runs cannot be re-audited | read ✓ |
+
+## 2. Normalisation: what the opt-in fusion leaves open (CORE-1, FEAT-2, FEAT-3)
+
+Fusion stretches the fused map to [0, 1] on every frame, so thresholds,
+inhibition strength, the field's input level and top-down weights are relative
+to a scale that resets each frame. `pipeline.fusion: weighted-mean` removes
+that, and no shipped profile except the two `*_fixed_scale.yaml` files uses it.
+
+- **Every modern profile still runs min-max.** `configs/attend.yaml` was left
+  as it is after the check on real footage; `configs/modern.yaml` is undecided.
+- **The Itti-Koch features normalise internally.** Every centre-surround
+  difference in `color` and `intensity`, the `orientation` map, and every split
+  channel of M20 is min-max normalised per frame. A channel with nothing in it
+  spans [0, 1] and is a third grey on average, so the default profile cannot
+  use a fixed scale, and a weight vector cannot separate "feature present" from
+  "feature absent". That is a plausible contributor to the H8 null, not shown
+  to be the cause.
+- **Three places still read a relative scale:** the `normalization` selection
+  (its guard "a near-empty frame is rejected, not amplified" sees a map that is
+  already stretched; run: a noise-only frame gives ten fixations with
+  `configs/normalization.yaml`, as with the default profile), the `kalman-mot`
+  selection, and `segment_fraction` in the second stage.
+- **On real footage the fixed scale does not bring quiet periods.** The second
+  stage put a focus on every empty frame under both fusions, because an empty
+  real scene is not blank. Stopping that needs a signal of change, not a
+  saliency level.
+
+Details and tables: `docs/FIXED_SCALE_FUSION.md`, sections "Left unconverted",
+"Real footage with empty stretches" and "Recommendation".
+
+## 3. Keys that are known and ignored (SYS-1, rest; ✓)
+
+Under `--attend` the second stage builds its regions by segmenting the fused
+saliency map and never reads the pipeline's peaks. `selection: random` is now
+refused there. The same inertness still holds for `selection: ior` and for the
+peak budget, both set in `configs/control_motion_roi.yaml`, and nothing says
+so. The config loader rejects unknown keys but not keys that are known and
+inert in the current mode, and no test checks that any `--attend` consumer uses
+what `selection:` produces. The pipeline also runs peak selection on every
+frame in that mode and throws the result away (ARCH-14).
+
+## 4. The identity core: object files and recognition
+
+The project's central idea is that recognition results are bound to tracked
+object files. This is the least robust part of the code.
+
+| ID | What | Failure scenario | How known |
+|---|---|---|---|
+| SYS-3 | `LabelMemory` is a raw vote counter. `best_label` picks the highest count, so three votes at 0.05 beat two at 0.99. A negative result only increments `inspections`. `is_settled` never reopens | A false positive in the first dwell is never contradicted by twenty later negatives. After a track drifts onto another object, the old label stays | read ✓ |
+| SYS-3 | `dnn-classify` votes ImageNet top-1 with no confidence floor | Every region gets a label; Identification settles on it after two votes | read |
+| SYS-4 (rest) | With `persistent_identity` (the "video token cache" profile) inactive files are never freed, and a colour look-alike within 25 units revives a file anywhere in the frame at any gap | Unbounded growth and O(inactive) work per unmatched cluster; silent identity switches for flat-coloured objects | read |
+| SYS-5 | Pixel accounting for `dnn-classify` reports the ROI area, but the network always runs at 224×224 | Gating appears to save compute that a fixed-input network does not save. The published H2 numbers use HOG and are not affected; any extension to a DNN or VLM would be | read |
+| SYS-5 | The full-frame baseline casts no votes (`object_label = -1`) | Label accuracy of gated versus full-frame cannot be compared on the same footing | read |
+| SYS-6 | The live demonstrator runs processors on the focus every frame and ignores cadence | About three times the votes of `--attend` on the same scene; the demo is not the measured operating point | read |
+| SYS-7 | Proto-objects copy the parent cluster's features and saliency | Two touching objects get identical feature vectors; the thesis correspondence cannot tell them apart. Also recomputes a full-frame colour distance per cluster | read |
+| ARCH-5 (rest) | `feature_distance` returns 0.0 when two feature vectors differ in length, and the applicable feature set changes between frame 0 and frame 1. `object_files.features_by_name` removes this and is off by default | With the key off, the thesis rule's feature criterion is vacuous at frame 1. Only profiles with `correspondence: thesis` reach it: the two frozen field profiles, which keep the old behaviour on purpose, and `configs/demo_stereo.yaml`, where the key is on | run |
+| SYS-2 (rest) | After an unresolved merge the new file gets a copy of both predecessors' votes and the predecessors keep theirs | If one is revived later its evidence exists twice. Moot with a label posterior ([OPPORTUNITIES.md](OPPORTUNITIES.md), step 1) | read |
+
+Design consequences are in [ARCHITECTURE.md](ARCHITECTURE.md): there is no
+identity slot beyond a three-float mean colour, verdicts bind to a label by
+integer with no version, and nothing detects that a recognised label no longer
+describes the tracked object.
+
+## 5. Pipeline, features and CLI
+
+| ID | What | Failure scenario | How known |
+|---|---|---|---|
+| CORE-5 (rest) | Unknown-key rejection is partial: `nms` and `ior` accept any `selection_params`; the second stage's field reuses the pipeline's `selection_params`, so `cluster_source: field` with a non-field `selection` throws; behaviour, IOR parameters, processors and cadence exist only on the command line | A config file does not define an experiment. No value other than `location_history_radius` is range-checked; weight keys that match no feature are a silent no-op | read |
+| CORE-8 | In `--batch`, `reset_state()` is the last statement of the success callback | An exception after `process()` skips it; the next still inherits the previous image's field activity and IOR | read ✓ |
+| CORE-9 | `--sequence` always adds onset; `--attend` only when no config is given | Same config, same stream, different feature set in two modes | read ✓ |
+| CORE-10 | Kalman-MOT gates by Euclidean distance and ignores the covariance; association is greedy; `dt` is fixed at one frame; the track id is discarded on output | Nearby objects swap ids. The backend is described as "gated data association" | read |
+| CORE-14 | Object files store averaged features by position, but the feature list changes after frame 0 | Index i means different features before and after frame 1 in the trace, unless `object_files.features_by_name` is set | likely |
+| FEAT-4 | The stereo Gabor's even kernel keeps its DC term (symmetry removes it) | A bright flat area yields non-zero "edge" energy | read |
+| FEAT-6 (rest) | Too few pyramid levels leave the orientation feature's combined map empty | Reaches `cv::normalize` on an empty matrix and asserts | read |
+| FEAT-15 | The December eccentricity fix applies only when `compute_at_scale < 0`; the C++ struct default is 0 | Direct users and tests still get full resolution; struct and registry defaults disagree | read ✓ |
+| — | The onset map differs by one unit in the last place between two runs with more than one OpenCV thread | No fixation changes in any test, but a hash-based regression check must pin OpenCV to one thread (`docs/PERFORMANCE_2026-12.md`) | run |
+
+Minor items (SYS-8 to SYS-10, CORE-11 to CORE-17, FEAT-5 to FEAT-14, EVAL-13 to
+EVAL-17) are in the appendix notes.
+
+## 6. Tests that cannot fail
+
+The suite passes. Several tests would pass with the feature broken:
+
+- No test checks that `selection:` changes `--attend` output. That is how the
+  inert random control shipped; the only guard since is the refusal of
+  `selection: random`.
+- `test_kalman_mot.cpp` "follows a moving blob" accepts ±12 px on a blob of
+  radius 12: the raw detection passes with no filter at all.
+- `test_normalization` feeds the selector an unnormalised map directly, so the
+  "near-empty frame is rejected" property passes in the test and fails in the
+  pipeline (section 2).
+- `vlm_video.py --check` and `vlm_frontend.py --demo --check` validate the mock
+  against the legibility rule the mock itself implements.
+- The LiveDemonstrator test asserts `annotations().size() <= processors.size()`,
+  which an empty list satisfies.
+- Characterization goldens cover only the default profile on two small images.
+  Nothing protects the modern-track interaction of processors, behaviour and
+  label memory.
+- No test for the first-fixation handling of MIT1003 or for the tune/confirm
+  split of `top_down_weights.py`.

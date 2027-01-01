@@ -52,6 +52,41 @@ weights, H8) and **M21** (an open-world object source, H9) lead, **M22**
 in **`docs/MODERN_TRACK_IDEAS.md`**; the feature shortlist is in
 `docs/FEATURE_ASSESSMENT.md`.
 
+## Direction after the December 2026 audit (decided 2026-12-28)
+
+An audit of the modern track in December 2026
+([review-2026-12/](review-2026-12/README.md)) reran the controls of H1, H2, H4
+and H7 and changed how their rows in [STATUS.md](STATUS.md) read. Its finding
+for this roadmap: what objects the second stage is given, and whether it keeps
+their identity, moves results far more than the inhibition key, the channel
+weights or the choice of behaviour.
+
+**Decided:** the next result to aim for is the *allocation result*: identities
+known per unit of total compute, the controller's own cost included, against
+every trivial schedule, on tracking video with ground truth, on CPU. A
+*video-language result* (identity questions on video, the successor of M19)
+comes after it and builds on the same pieces.
+
+What follows from the audit for the milestones below:
+
+- **Order of work proposed for the allocation result:** runs that describe
+  themselves; then the identity core (a label posterior that forgets in place
+  of the vote counter, tracking events recorded on the object file); then an
+  object source; then a scheduler with a budget. Each step with its measure and
+  baseline is in [review-2026-12/ROADMAP.md](review-2026-12/ROADMAP.md). None
+  of it is built.
+- **M21 keeps its place and changes its reason.** With the ground-truth masks
+  as the object source, H1 on DAVIS becomes decidable, in favour of
+  object-based inhibition by a quarter of a frame of staleness, while the
+  object source itself moves staleness by about four frames
+  ([H9_ORACLE.md](H9_ORACLE.md), exploratory). M21 is therefore worth building
+  for everything except the inhibition question. The audit proposes the
+  cheapest sources first: masks read from disk, background-subtraction blobs
+  for fixed cameras, then a promptable segmenter prompted by attention.
+- **M20 is closed** (H8 not supported). The slot it used stays, for a learned,
+  cheap signal.
+- **M22** is unchanged: later.
+
 ## Positioning: sharpen, don't redirect (2026)
 
 `docs/RESEARCH_POSITIONING.md` places this work against 2025–26 attention
@@ -765,6 +800,10 @@ Corpora stay pointed-to, never redistributed (v2 convention).
 **Done so far: M10 → M10b → M12 → M13 → M17 → M11 → M18 → M19.**
 **Next, the modern track: M20 → M21 → … → M22**, with M14/M15/M16 slotted in
 where they serve a result rather than on their own account.
+
+*2026-12-28: M20 is done and closed. For what comes next, "Direction after the
+December 2026 audit" near the top takes precedence over the order argued
+below.*
 
 M20 first because it is the smallest, is self-contained, improves a hypothesis
 that already has a harness (H5, via `eval/coco_search.py`), and hands H6 the

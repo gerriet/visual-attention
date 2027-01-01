@@ -1,9 +1,16 @@
 # Fixed-scale fusion (`weighted-mean`) — exploratory
 
-Status: opt-in prototype on branch `fix/fixed-scale-fusion`. The
-default (`weighted-sum`) and every frozen replication profile are unchanged
-(bit-identical, see "Verification"). All measurements below are exploratory:
+Status: opt-in, on `main` since 2026-12-27 (written on the branch
+`fix/fixed-scale-fusion`). The default (`weighted-sum`) and every frozen
+replication profile are unchanged (bit-identical, see "Verification"). No
+shipped profile other than the two `*_fixed_scale.yaml` files uses it: after
+the check on real footage below, `configs/attend.yaml` was left as it is, and
+`configs/modern.yaml` is undecided. All measurements below are exploratory:
 small, one run each, not a study.
+
+The defect this answers was found in the December 2026 audit
+([review-2026-12/](review-2026-12/README.md), finding CORE-1). What the fusion
+leaves unconverted is listed under "Left unconverted" and is still open.
 
 ## The defect
 
@@ -171,6 +178,126 @@ modern vs modern_fixed_scale:
 **4. Wall clock**: not measured (told to skip on the loaded machine). Fusion is
 one multiply-add per feature and no min-max pass; nothing suggests a change.
 
+## Real footage with empty stretches (2026-12-28, exploratory)
+
+The quiet-period result above comes from a generated video with a clean
+background. This is the check on real footage that the recommendation asked for.
+Binary: `main` at `a433216`. One run per clip and profile; a repeat run on one
+clip gave the identical scanpath.
+
+**Clips.** Ten clips in which the scene is empty for part of the time, and two
+without any object to annotate. None of the data is in the repository.
+
+| Clip | Source | Scene | Size | Empty / occupied frames | Empty decided by |
+|---|---|---|---|---|---|
+| `caviar_browse_ww2` | CAVIAR, lobby set | entrance lobby, wide angle | 384×288 | 820 / 1075 | boxes per frame |
+| `caviar_walk3` | CAVIAR, lobby set | the same lobby | 384×288 | 362 / 1017 | boxes per frame |
+| `caviar_leftbag_pickedup` | CAVIAR, lobby set | the same lobby, a bag is left | 384×288 | 293 / 1062 | boxes per frame |
+| `caviar_meet_together1` | CAVIAR, lobby set | the same lobby | 384×288 | 244 / 463 | boxes per frame |
+| `caviar_shop_assistant_cor` | CAVIAR, corridor set | shopping-centre corridor | 384×288 | 837 / 838 | boxes per frame |
+| `cdnet_office` | CDnet 2012 | office, one person enters and stays | 360×240 | 585 / 1465 | masks; static lead-in |
+| `cdnet_pedestrians` | CDnet 2012 | path in daylight | 360×240 | 463 / 636 | masks; static lead-in |
+| `cdnet_people_in_shade` | CDnet 2012 | pavement, hard shadows | 380×244 | 533 / 666 | masks; static lead-in |
+| `cdnet_bungalows` | CDnet 2012 | street, cars pass | 360×240 | 731 / 670 | masks |
+| `terravic_irw01` | Terravic Motion IR | thermal, two people cross a field | 320×240 | 154 / 496 | background difference |
+| `terravic_irpl01` | Terravic Motion IR | thermal, dark sky over a horizon | 320×240 | 760 / 0 | nothing to annotate |
+| `terravic_irpl01_sky` | the upper 96 rows of the clip above | sky and sensor noise only | 320×96 | 760 / 0 | nothing to annotate |
+
+"Static lead-in": CDnet annotates only after a lead-in; where the first frame is
+empty (checked by eye) and a lead-in frame does not differ from it, the frame
+counts as empty. The thermal clips have no annotation; `irw01` is split by its
+difference to the median background. The CAVIAR corridor annotation leaves out
+some distant people, so a few of its "empty" frames are not.
+
+**Second stage** (`--attend`, `attend.yaml` against `attend_fixed_scale.yaml`,
+`--processors hog-person`), over the ten clips with both kinds of frame. Each
+pair is min-max / fixed scale.
+
+| | Empty frames (5022) | Occupied frames (8388) |
+|---|---|---|
+| Frames with a focus | 5022 / 5022 | 8388 / 8388 |
+| Recogniser calls | 2283 / 2286 | 3939 / 3926 |
+| Persons detected | 62 / 63 | 221 / 214 |
+| Focus on an annotated object | none to hit | 0.214 / 0.212 of frames |
+
+Per clip:
+
+| Clip | Recogniser calls on empty frames | Focus on annotated object, occupied frames | Places in common, empty / occupied | Same focus on the frame, empty / occupied |
+|---|---|---|---|---|
+| `caviar_browse_ww2` | 406 / 406 | 0.12 / 0.11 | 1.00 / 1.00 | 1.00 / 0.81 |
+| `caviar_walk3` | 163 / 165 | 0.12 / 0.11 | 1.00 / 1.00 | 0.76 / 0.61 |
+| `caviar_leftbag_pickedup` | 124 / 123 | 0.16 / 0.16 | 0.99 / 1.00 | 0.49 / 0.45 |
+| `caviar_meet_together1` | 114 / 111 | 0.16 / 0.13 | 0.99 / 1.00 | 0.84 / 0.72 |
+| `caviar_shop_assistant_cor` | 381 / 380 | 0.25 / 0.26 | 0.99 / 0.99 | 0.45 / 0.50 |
+| `cdnet_office` | 274 / 295 | 0.18 / 0.18 | 0.99 / 1.00 | 0.08 / 0.19 |
+| `cdnet_pedestrians` | 191 / 185 | 0.36 / 0.36 | 0.98 / 1.00 | 0.39 / 0.80 |
+| `cdnet_people_in_shade` | 233 / 229 | 0.38 / 0.38 | 1.00 / 1.00 | 0.89 / 0.85 |
+| `cdnet_bungalows` | 319 / 313 | 0.37 / 0.35 | 1.00 / 0.99 | 0.46 / 0.48 |
+| `terravic_irw01` | 78 / 79 | 0.21 / 0.25 | 0.97 / 0.99 | 0.44 / 0.26 |
+
+"Places in common" is the share of one variant's foci that have a focus of the
+other within 20 px at any time in the clip; "same focus on the frame" compares
+frame by frame. The two variants visit the same places, in an order that drifts
+apart on some clips.
+
+So on real scenes the second stage does not change: every empty frame still gets
+a focus, the recogniser is called as often, and people are found as often. **The
+quiet-period saving of the generated video does not appear on any of the ten
+clips.** The reason is in the level of the map. On a fixed scale the median
+maximum of the fused map on empty frames is 0.32 to 0.46: an empty lobby, street
+or field has furniture, edges and texture that the features answer to, far above
+`segment_min` (0.1).
+
+**Does the fixed scale at least carry the information?** The probability that
+the map's maximum on an occupied frame exceeds that on an empty frame (0.5 is
+chance; under min-max the maximum is always 1, so it is 0.5 by construction):
+
+| Clip | Fixed scale |
+|---|---|
+| `cdnet_office` | 0.99 |
+| `cdnet_pedestrians` | 0.85 |
+| `cdnet_bungalows` | 0.84 |
+| `cdnet_people_in_shade` | 0.63 |
+| `caviar_shop_assistant_cor` | 0.53 |
+| `terravic_irw01` | 0.53 |
+| `caviar_meet_together1` | 0.45 |
+| `caviar_walk3` | 0.31 |
+| `caviar_leftbag_pickedup` | 0.30 |
+| `caviar_browse_ww2` | 0.24 |
+
+Where the object is large in the frame the level rises with it (office: median
+0.46 empty, 0.63 occupied). In the wide-angle lobby, where a person is small in
+the frame, the level does not follow the people; it is lower, if anything, while
+they are present. No single level separates empty from occupied across clips.
+
+**First stage alone** (`--sequence`, `modern.yaml` against
+`modern_fixed_scale.yaml`): peaks per frame fall on nine of the ten clips, on
+empty and occupied frames alike (empty frames: 7.7 to 9.9 down to 5.2 to 9.1).
+The office is the exception: 10.0 on empty frames either way, and 9.1 up to 9.9
+on occupied ones. Fewer peaks, not none.
+
+**A nearly blank view.** The sky clip is the closest real footage comes to the
+noise frame of the first table.
+
+| | Stage-1 peaks per frame | Frames with a focus (of 760) | Median object files | Recogniser calls |
+|---|---|---|---|---|
+| `terravic_irpl01_sky`, min-max | 6.5 | 760 | 24 | 323 |
+| `terravic_irpl01_sky`, fixed scale | 0.6 | 730 | 4 | 416 |
+| `terravic_irpl01`, min-max | 9.2 | 760 | 18 | 368 |
+| `terravic_irpl01`, fixed scale | 3.9 | 760 | 14 | 392 |
+
+The first stage goes nearly quiet, as designed. The second stage does not: real
+sensor noise gives a fused maximum of 0.20 (5th percentile 0.16), above
+`segment_min`, so there is still a focus on 96% of the frames, and the
+recogniser is called more often, not less. A floor that stops this has little
+room: noise alone reaches 0.20, the whole plane clip with its horizon 0.25, and
+the weakest of the ten scenes a median of 0.32.
+
+**Limits.** No night or low-light footage: the CDnet server did not answer and
+its night clips are not in the web archive. The sky clip is a crop. HOG finds
+few of the small people in the wide-angle clips, so "persons detected" says
+little about recognition. Occupancy for `irw01` is a rule, not an annotation.
+
 ## Left unconverted
 
 - The Itti-Koch `color`/`intensity`/`orientation` features' internal min-max
@@ -188,15 +315,27 @@ one multiply-add per feature and no min-max pass; nothing suggests a change.
 
 ## Recommendation
 
-Switch the *modern* and *attend* profiles to fixed scale after the quiet-period
-effect is confirmed on a real video with a real (non-synthetic) background:
-the cost where objects are present was nil in every check here, the gain is
-removal of all noise-driven selections and recognition calls, and it makes
-`segment_min`, field gain and top-down weights mean something stable. Two
-conditions: keep the field gain (`input_mult: 2.0`) with it, and decide whether
-`min_equalize_range` becomes a default for the modern track. Not yet checked:
-MOT15 streams (the machine was too loaded), V*Bench / COCO-Search18 coverage
-(the benchmarks the modern profile was chosen on).
+*Revised 2026-12-28 after the real footage.* The earlier text recommended the
+switch once the quiet-period effect was confirmed on real video. It was not
+confirmed: on real scenes the second stage behaves the same under both fusions.
+**Decided 2026-12-28: `configs/attend.yaml` is not switched for now.**
+
+- **What the switch is good for.** Thresholds, field gain and top-down weights
+  get a stable meaning; the fused level carries information that min-max
+  removes; the first stage goes quiet on a nearly blank view. No cost was found
+  where objects are present, on synthetic scenes, 150 MIT1003 stills or the ten
+  real clips. One cost on the two clips without objects: the recogniser was
+  called more often (323 to 416 and 368 to 392).
+- **What it does not do.** It does not stop foci or recogniser calls in quiet
+  periods on real footage. For a nearly blank view that needs an absolute floor
+  in the second stage above the level of real noise (`segment_min`, and
+  `segment_fraction`, which is still relative to the frame). For an empty scene
+  with furniture no saliency level can do it; that needs a signal of change
+  (onset, or an object source built on a background model).
+- **If the profiles switch**, keep the field gain (`input_mult: 2.0`) with it
+  and decide whether `min_equalize_range` becomes a default for the modern
+  track. Still not checked: MOT15 streams, V*Bench and COCO-Search18 coverage
+  (the benchmarks the modern profile was chosen on), and low-light footage.
 
 ## Verification
 
@@ -217,3 +356,22 @@ not regenerated.
       eval/.venv/bin/python eval/dynamic_ior.py --regime standard --seeds 10 --seed0 0 \
         --config configs/$p.yaml --out out/dyn_$p; done
     eval/.venv/bin/python eval/exploratory/fixed_scale_mit1003.py out/mit 150 0   # needs data/MIT1003
+
+Real footage. The three `quiet_real_*.py` scripts are on the branch
+`exp/fixed-scale-real`, which is not part of `main`. The archives are not in
+the repository; `quiet_real_prepare.py` names the files it expects under
+`data/CAVIAR`, `data/CDnet` and `data/Terravic`:
+
+    eval/.venv/bin/python eval/exploratory/quiet_real_prepare.py --data data --out data/quiet_real
+    eval/.venv/bin/python eval/exploratory/quiet_real_run.py --clips data/quiet_real \
+        --out results/fixed-scale-real --stage1
+    eval/.venv/bin/python eval/exploratory/quiet_real_report.py --clips data/quiet_real \
+        --runs results/fixed-scale-real --out results/fixed-scale-real/report
+
+The report directory holds `index.html` with, per clip, the numbers, a timeline,
+the focus positions on empty frames and a video of both variants side by side.
+
+Sources: CAVIAR (EC-funded project IST 2001 37540,
+<http://homepages.inf.ed.ac.uk/rbf/CAVIAR/>); CDnet (changedetection.net, Goyette
+et al. 2012); Terravic Motion IR Database (OTCBVS benchmark collection,
+dataset 05).
