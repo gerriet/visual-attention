@@ -47,6 +47,16 @@ Four things, each from more than one source.
 
 No research; it removes the ways a result can be wrong without anyone noticing.
 
+It is being done as three pull requests, in this order because the second
+changes the files the experiment code touches and the third needs the seed the
+second records:
+
+1. The experiment code in the repository. Done.
+2. The configuration decides, and every output says what ran: the first two
+   points below.
+3. Guard rails for experiments: the seed registry, the tests that cannot fail,
+   and the four rules.
+
 - **Runs that describe themselves.** Every output carries the git revision, a
   hash of the resolved configuration, the seed and the command line. Behaviour,
   processors, cadence and inhibition parameters move from the command line into
