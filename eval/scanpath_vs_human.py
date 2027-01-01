@@ -45,6 +45,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from attention_eval import readout  # noqa: E402
 from attention_eval.scanpath import multimatch, scanmatch  # noqa: E402
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 MM_DIMS = ("shape", "direction", "length", "position")
@@ -223,7 +224,8 @@ def run_mit1003(args):
     operators = [] if args.no_operators else available_operators(MODELS)
     profiles = dict(spec.split("=", 1) for spec in args.profile)
 
-    os.makedirs(args.out, exist_ok=True)
+    # getattr: this function is also called with a hand-built namespace (tests).
+    record = guard_resume(args.out, provenance(args), args.resume, getattr(args, "allow_mixed_resume", False))[-1]
     rows_path = os.path.join(args.out, "rows.json")
     rows = {}
     if args.resume and os.path.exists(rows_path):
@@ -311,6 +313,7 @@ def run_mit1003(args):
                     per_arm[arm][k].append(scores[k])
     summary = summarize(per_arm)
     summary["_paired"] = paired_differences(rows)
+    summary["_provenance"] = record
     return summary
 
 
@@ -453,6 +456,7 @@ def main():
     ap.add_argument("--scanmatch-gap", type=float, default=SCANMATCH_GAP[0],
                     help="ScanMatch gap penalty (default %(default)s; Cristino et al. use 0)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
     SCANMATCH_GAP[0] = args.scanmatch_gap
 
@@ -466,6 +470,7 @@ def main():
         # synthetic summary over a real run's output.
         if args.out == ap.get_default("out"):
             args.out = os.path.join(args.out, "demo")
+        summary["_provenance"] = guard_resume(args.out, provenance(args), False)[-1]
     else:
         sys.exit("nothing to do: pass --demo or --mit1003")
 

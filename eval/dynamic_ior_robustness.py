@@ -40,6 +40,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dynamic_ior as dio  # noqa: E402
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 REPO = dio.REPO
@@ -440,7 +441,7 @@ def trend_report(cells_rep):
     return out
 
 
-def report(args):
+def report(args, record=None):
     cells = [c for c in args.cells if os.path.isdir(os.path.join(args.out, "scores", c))]
     dev_block, fresh_block = (args.dev_seed0, args.dev_seeds), (args.fresh_seed0, args.fresh_seeds)
     cells_rep = {c: cell_report(args.out, c, dev_block, fresh_block) for c in cells}
@@ -450,6 +451,7 @@ def report(args):
                "radii": RADII, "decays": DECAYS, "strengths": STRENGTHS, "caps": CAPS,
                "config": os.path.abspath(args.config), "cells": cells_rep, "trend": trend_report(cells_rep)}
     summary["verdict_inputs"] = verdict_inputs(cells_rep)
+    summary["provenance"] = record
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
         json.dump(summary, fh, indent=1)
@@ -562,6 +564,10 @@ def main():
         sys.exit("--jobs > 6 is refused: the machine is shared")
     if args.command in ("run", "all") and not os.path.exists(args.binary):
         sys.exit("binary not found: %s" % args.binary)
+    # Scores are cached per scene and "report" is a command of its own, so the
+    # summary is built from what earlier invocations computed: the history is
+    # continued, and a binary or profile that changed in between is recorded.
+    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
     if args.command in ("run", "all"):
         phases = ["dev", "fresh"] if args.command == "all" else [args.phase]
         for phase in phases:
@@ -571,7 +577,7 @@ def main():
                   flush=True)
             run_block(args, args.cells, seed0, seeds)
     if args.command in ("report", "all"):
-        report(args)
+        report(args, record)
 
 
 if __name__ == "__main__":

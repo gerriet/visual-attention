@@ -54,6 +54,7 @@ from multiprocessing import Pool
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -968,9 +969,13 @@ def main():
     trackers = args.trackers.split(",")
     budgets = tuple(float(b) for b in args.budgets.split(","))
     q0s = tuple(float(q) for q in args.q0.split(","))
+    # Tracks are cached under <out>/tracks and reused by a later invocation: the
+    # history is continued, and a binary that changed in between is recorded.
+    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
     tr = collect_synthetic(args.binary, cache, args.seed0, args.seeds, trackers, args.workers)
     results = run_study(tr, budgets, q0s, args.hazard, args.workers)
     summary = summarize(results, budgets, q0s)
+    summary["provenance"] = record
     os.makedirs(args.out, exist_ok=True)
     tag = "seed%d_n%d" % (args.seed0, args.seeds)
     if args.mot:

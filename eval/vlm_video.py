@@ -57,6 +57,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, create_backend  # noqa: E402
 from vlm_frontend import _box_visible, make_view  # noqa: E402
@@ -463,6 +464,7 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="exit non-zero unless the oracle reads every code and frames-uniform doesn't (plumbing)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
@@ -479,7 +481,7 @@ def main():
         options["num_ctx"] = args.num_ctx
     backend = create_backend(args.backend, **options)
 
-    os.makedirs(args.out, exist_ok=True)
+    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
     results_path = os.path.join(args.out, "results.json")
     records = []
     if args.resume and os.path.exists(results_path):
@@ -496,8 +498,8 @@ def main():
     summary = summarize(records)
     print(format_table(summary))
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": vars(args), "backend": args.backend, "model": getattr(backend, "model", None),
-                   "summary": summary}, fh, indent=2)
+        json.dump({"config": vars(args), "provenance": record, "backend": args.backend,
+                   "model": getattr(backend, "model", None), "summary": summary}, fh, indent=2)
     if args.json:
         print(json.dumps(summary, indent=2))
 

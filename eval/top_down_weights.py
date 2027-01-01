@@ -38,6 +38,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 # Imported rather than reimplemented: the arms must be scored by exactly the
@@ -356,8 +357,8 @@ def main():
         print("  (skipped %d trials with missing images or weights)" % skipped)
     rows = report(arms, args.cap)
 
-    summary = {"config": vars(args), "split": split_name, "rows": rows,
-               "weights": weights_by_task}
+    summary = {"config": vars(args), "provenance": guard_resume(args.out, provenance(args), False)[-1],
+               "split": split_name, "rows": rows, "weights": weights_by_task}
     if args.controls:
         summary["blind_weights"] = blind_weights(weights_by_task)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:

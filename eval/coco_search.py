@@ -29,6 +29,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 PRIOR_W, PRIOR_H = 336, 210  # prior raster (display aspect); resized by the core
@@ -265,7 +266,8 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": vars(args), "rows": rows}, fh, indent=2)
+        json.dump({"config": vars(args), "provenance": guard_resume(args.out, provenance(args), False)[-1],
+                   "rows": rows}, fh, indent=2)
     if pooled_arm:
         # The comparisons the control exists to make, paired over trials: how
         # much of the category prior's gain survives when the prior is told

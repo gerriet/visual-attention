@@ -59,6 +59,32 @@ eval/.venv/bin/python -m attention_eval.benchmark --dataset mit1003 \
 cd eval && .venv/bin/python report_thesis_vs_modern.py
 ```
 
+## What a study records about itself
+
+Every study writes a `provenance` object into its summary
+(`run_provenance.py`): the checkout's git revision and whether it had local
+changes, the command line (home directory as `~`), every seed argument, the
+SHA-256 of each profile file passed, and the revision and build the binary
+reports with `--version`. The binary's own outputs carry the resolved
+configuration and its hash (`docs/INTERCHANGE_FORMAT.md`, "Provenance").
+
+The same record goes into `<out>/provenance.json`, the history of the output
+directory: a fresh run starts it, and a run that continues earlier work adds
+to it. The summary holds the record of the invocation that wrote the summary;
+what computed the results it was built from is in the history.
+
+`--resume` keeps results from an earlier invocation. If the binary or a profile
+differs from the ones that wrote them, the study stops and says what changed.
+`--allow-mixed-resume` continues anyway and records the mix in the history.
+A directory with results but no history (written before January 2027) is
+resumed with a note.
+
+Three studies reuse earlier work without a flag: `h7_baselines.py` (its stages
+are separate commands), `dynamic_ior_robustness.py` (scores cached per scene,
+`report` a command of its own) and `recognition_scheduler.py` (cached tracks).
+They do not stop on a changed binary or profile. They print a note and record
+the change as `mixed_resume`.
+
 ## Modules
 
 - `attention_eval.io` — load interchange results (JSON + 16-bit PNG map)
@@ -94,5 +120,7 @@ cd eval && .venv/bin/python report_thesis_vs_modern.py
   on the floor↔ceiling axis via MultiMatch/ScanMatch; see
   `docs/SCANPATH_VS_HUMAN.md`
 - `study_common.py` — shared study helpers (bootstrap CIs)
+- `run_provenance.py` — what a study records about itself, and the check on
+  `--resume`
 
 Run the tests: `cd eval && .venv/bin/python -m unittest discover -s tests`

@@ -49,6 +49,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, create_backend  # noqa: E402
 from vlm_frontend import make_view  # noqa: E402
@@ -483,6 +484,7 @@ def main():
     ap.add_argument("--count-tokens", action="store_true", help="also record the backend's real token count")
     ap.add_argument("--resume", action="store_true", help="keep the sequences already in --out/results.json")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
     from datasets import davis2017  # numpy + PIL: only past --help
 
@@ -504,7 +506,7 @@ def main():
         options["num_ctx"] = args.num_ctx
     backend = create_backend(args.backend, **options)
 
-    os.makedirs(args.out, exist_ok=True)
+    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
     results_path = os.path.join(args.out, "results.json")
     records = []
     if args.resume and os.path.exists(results_path):
@@ -526,8 +528,8 @@ def main():
     summary = summarize(records)
     print(format_table(summary))
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": vars(args), "backend": args.backend, "model": getattr(backend, "model", None),
-                   "summary": summary}, fh, indent=2)
+        json.dump({"config": vars(args), "provenance": record, "backend": args.backend,
+                   "model": getattr(backend, "model", None), "summary": summary}, fh, indent=2)
     if args.json:
         print(json.dumps(summary, indent=2))
     print("summary: %s" % os.path.join(args.out, "summary.json"))

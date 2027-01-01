@@ -60,6 +60,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -438,11 +439,13 @@ def main():
     ap.add_argument("--appearance-matching", action="store_true",
                     help="fold appearance (region colour) into correspondence (holds identity through crossings)")
     ap.add_argument("--json", action="store_true", help="also print the raw metrics as JSON")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
         sys.exit("binary not found: %s (build first: cmake --build build)" % args.binary)
     CHAIN_OVERRIDE[0] = os.path.abspath(args.chain_config)
+    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
     if args.davis:
         arms = [a.strip() for a in args.arms.split(",")]
         unknown = [a for a in arms if a not in STUDY_ARMS]
@@ -456,9 +459,8 @@ def main():
         summary["scenes"] = rows
         summary["sequences"] = used
         print(format_regime(label, summary, args.reference))
-        os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "summary.json"), "w") as fh:
-            json.dump({"config": vars(args), "regimes": {label: summary}}, fh, indent=2)
+            json.dump({"config": vars(args), "provenance": record, "regimes": {label: summary}}, fh, indent=2)
         print("\nsummary: %s" % os.path.join(args.out, "summary.json"))
         return
     if args.regime:
@@ -473,9 +475,8 @@ def main():
             report[regime] = summarize_regime(rows, args.reference)
             report[regime]["scenes"] = rows  # per-scene metrics: any other paired comparison, later
             print(format_regime(regime, report[regime], args.reference))
-        os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "summary.json"), "w") as fh:
-            json.dump({"config": vars(args), "regimes": report}, fh, indent=2)
+            json.dump({"config": vars(args), "provenance": record, "regimes": report}, fh, indent=2)
         print("\nsummary: %s" % os.path.join(args.out, "summary.json"))
         return
     if not args.scene:
