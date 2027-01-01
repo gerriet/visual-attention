@@ -56,6 +56,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
 import vlm_video  # noqa: E402
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, MockVLM  # noqa: E402
 
@@ -532,6 +533,10 @@ def main():
     unknown = set(conds) - set(COLOUR_CONDITIONS)
     if unknown:
         sys.exit("unknown colour condition(s): %s" % ", ".join(sorted(unknown)))
+    # The stages are separate invocations into one directory, each reading what
+    # the one before wrote: the history is continued, and a binary that changed
+    # between two stages is recorded in it.
+    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
 
     if args.check:
         GEOMETRY["frames"] = 16
@@ -564,7 +569,8 @@ def main():
         print("frozen:", frozen)
         os.makedirs(args.out, exist_ok=True)
         with open(frozen_path, "w") as fh:
-            json.dump({"frozen": frozen, "location_decay_grid": {"%d/%s" % key: v for key, v in loc.items()},
+            json.dump({"frozen": frozen, "provenance": record,
+                       "location_decay_grid": {"%d/%s" % key: v for key, v in loc.items()},
                        "colour_bin_grid": {str(b): v for b, v in col.items()}}, fh, indent=2)
     if args.stage in ("all", "fresh"):
         build_block(fresh_root, args.fresh_seed0, args.fresh_seeds, n_list, conds, args.binary, args.config,
@@ -583,7 +589,7 @@ def main():
                     for b in ("location-decay", "location-never", "colour-keyed"):
                         growth["%s/K%d/%s" % (c, k, b)] = gap_growth(blocks, params, c, k, b)
         with open(os.path.join(args.out, args.summary), "w") as fh:
-            json.dump({"frozen": params, "geometry": GEOMETRY, "fresh_seed0": args.fresh_seed0,
+            json.dump({"frozen": params, "provenance": record, "geometry": GEOMETRY, "fresh_seed0": args.fresh_seed0,
                        "fresh_seeds": args.fresh_seeds, "cells": cells, "gap_growth": growth}, fh, indent=2)
         if args.summary == "summary.json":
             os.makedirs(os.path.join(ROOT, "docs", "images"), exist_ok=True)

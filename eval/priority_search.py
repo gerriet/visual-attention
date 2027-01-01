@@ -30,6 +30,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 
 ARMS = ["bottom-up", "feature-td", "target-td", "full-priority"]
@@ -190,7 +191,8 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": vars(args), "summary": summary, "raw": results}, fh, indent=2)
+        json.dump({"config": vars(args), "provenance": guard_resume(args.out, provenance(args), False)[-1],
+                   "summary": summary, "raw": results}, fh, indent=2)
     print("summary: %s" % os.path.join(args.out, "summary.json"))
     if args.json:
         print(json.dumps(summary, indent=2))

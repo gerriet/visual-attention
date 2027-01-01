@@ -2,26 +2,24 @@
 # per-frame cost so attention runs in real time on a video/webcam stream via
 #   ./attention --live <camera-index|video|dir> [--config configs/live.yaml]
 #
-# Two live-specific choices (see docs/V2_ROADMAP.md M8):
-#  - the neural field runs a FIXED small number of cycles per frame instead of
-#    re-converging; its state carries across frames (RunState), so attention
-#    shifts emerge from the continuous dynamics rather than restarting each frame;
-#  - symmetry (the costly feature) runs at a single coarse scale, and the field
-#    is small — giving a fixed, predictable frame budget.
+# The live-specific choice (see docs/V2_ROADMAP.md M8): symmetry, the costly
+# feature, runs at a single coarse scale, which gives a fixed, predictable frame
+# budget.
+#
+# The first stage selects nothing here. The demonstrator takes its focus from
+# object files through the behavior, and the first stage's peaks have no reader.
+# Until January 2027 this profile also configured a neural field with a fixed
+# number of cycles per frame as the first stage's selection, and a peak budget.
+# The field ran on every frame and reached no frame of the output (150 of 150
+# frames identical with and without it, docs/FIXES_2026-12.md under SYS-1),
+# so both are gone. To put a field into the loop, let the second stage build its
+# object files from one: attention_system.cluster_source: field, with the
+# field's parameters under pipeline.selection_params, as in
+# configs/thesis/attend_field.yaml.
 
 pipeline:
   fusion: weighted-sum
-  selection: neural-field
-  selection_params:
-    alpha: 0.5
-    beta: 30.0
-    resting: -0.25
-    global_mult: 1.0
-    kernel_s: 5.0
-    kernel_k: 0.06
-    cycles_per_frame: 3     # fixed cost; the field integrates over frames
-    field_max_size: 96
-    ior_decay: 0.85         # object-based IOR is symbolic; keep some spatial decay
+  selection: none
 
 features:
   color:
@@ -39,10 +37,6 @@ features:
     enabled: false
   eccentricity:
     enabled: false
-
-peaks:
-  max_count: 8
-  ior_strength: 0.8
 
 output:
   output_dir: "results/"

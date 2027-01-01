@@ -42,6 +42,8 @@ import subprocess
 import sys
 import time
 
+from run_provenance import guard_resume, provenance
+
 GATED_CADENCES = ["dwell", "frame"]
 
 
@@ -593,7 +595,7 @@ def main():
         if args.out == "results/gated_recognition":
             args.out = "results/h2_controls"
         summary = study_controls(args)
-        os.makedirs(args.out, exist_ok=True)
+        summary["provenance"] = guard_resume(args.out, provenance(args), False)[-1]
         with open(os.path.join(args.out, "summary.json"), "w") as fh:
             json.dump(summary, fh, indent=2)
         print(format_controls(summary))
@@ -618,7 +620,7 @@ def main():
         everything["davis"] = results
         print(format_davis_table(results))
 
-    os.makedirs(args.out, exist_ok=True)
+    everything["provenance"] = guard_resume(args.out, provenance(args), False)[-1]
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
         json.dump(everything, fh, indent=2)
     print("summary: %s" % os.path.join(args.out, "summary.json"))

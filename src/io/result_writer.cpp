@@ -1,5 +1,7 @@
 #include "attention/io/result_writer.h"
+#include "attention/config/config_loader.h"
 #include "attention/io/json_number.h"
+#include "attention/io/provenance.h"
 #include <filesystem>
 #include <fstream>
 #include <opencv2/opencv.hpp>
@@ -97,6 +99,9 @@ void ResultWriter::write(const pipeline::AttentionPipeline& pipeline, const std:
   out << "    \"name\": \"attention-framework\",\n";
   out << "    \"variant\": \"" << escape_json(config.fusion + "+" + config.effective_selection()) << "\"\n";
   out << "  },\n";
+  // A first-stage run has no seed of its own: `selection: random` keeps its
+  // seed in selection_params, which is part of the resolved configuration.
+  out << "  \"provenance\": " << provenance_json(config::pipeline_yaml(config), nullptr, "  ") << ",\n";
 
   out << "  \"params\": {\n";
   out << "    \"feature_weights\": {";

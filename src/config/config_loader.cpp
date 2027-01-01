@@ -1,6 +1,8 @@
 #include "attention/config/config_loader.h"
+#include "attention/config/canonical_yaml.h"
 #include "attention/config/yaml_reader.h"
 #include "attention/features/feature_registry.h"
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <yaml-cpp/yaml.h>
@@ -12,12 +14,40 @@ namespace config
 
 ConfigLoader::Config ConfigLoader::load(const std::string& yaml_path)
 {
+  std::ifstream file(yaml_path);
+  if (!file)
+  {
+    // The wording yaml-cpp's LoadFile used, which callers and tests know.
+    throw std::runtime_error("Failed to load config from '" + yaml_path + "': bad file: " + yaml_path);
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  return parse(text.str(), yaml_path);
+}
+
+ConfigLoader::Config ConfigLoader::parse(const std::string& yaml_text, const std::string& origin)
+{
   try
   {
-    YAML::Node yaml = YAML::LoadFile(yaml_path);
+    YAML::Node yaml = YAML::Load(yaml_text);
     Config config = create_default();
     reject_unknown_keys(yaml, {"input", "pipeline", "features", "peaks", "priority", "output", "attention_system"},
                         "config");
+    if (yaml.IsMap())
+    {
+      for (const auto& section : yaml)
+      {
+        const std::string name = section.first.as<std::string>();
+        config.given.insert(name);
+        if (section.second.IsMap())
+        {
+          for (const auto& entry : section.second)
+          {
+            config.given.insert(name + "." + entry.first.as<std::string>());
+          }
+        }
+      }
+    }
 
     // Load input configuration
     if (yaml["input"])
@@ -70,7 +100,7 @@ ConfigLoader::Config ConfigLoader::load(const std::string& yaml_path)
   }
   catch (const YAML::Exception& e)
   {
-    throw std::runtime_error("Failed to load config from '" + yaml_path + "': " + e.what());
+    throw std::runtime_error("Failed to load config from '" + origin + "': " + e.what());
   }
 }
 
@@ -315,6 +345,92 @@ void ConfigLoader::load_output(const YAML::Node& output, Config& config)
   if (output["display"])
   {
     config.display = output["display"].as<bool>();
+  }
+}
+
+std::string pipeline_yaml(const pipeline::PipelineConfig& config, Reader reader)
+{
+  CanonicalYaml out;
+
+  out.open("pipeline");
+  out.put("fusion", config.fusion);
+  // The strategy in effect: the legacy `peaks.enable_ior` alias is folded in
+  // here and not printed, so the text names one selection, once.
+  out.put("selection", config.effective_selection());
+  out.put_yaml("selection_params", config.selection_params_yaml);
+  out.close();
+
+  // All of them, in pipeline order, disabled ones too: the loader starts from
+  // the default set, so a feature left out would come back enabled.
+  out.open("features");
+  for (const auto& spec : config.features)
+  {
+    out.open(spec.name.empty() ? spec.type : spec.name);
+    out.put("type", spec.type);
+    out.put("enabled", spec.enabled);
+    out.put("weight", spec.weight);
+    out.put_yaml("params", spec.params_yaml);
+    out.close();
+  }
+  out.close();
+
+  if (reader == Reader::Peaks)
+  {
+    out.open("peaks");
+    out.put("min_distance", config.peak_min_distance);
+    out.put("threshold", config.peak_threshold);
+    out.put("max_count", config.peak_max_count);
+    out.put("ior_radius", config.ior_radius);
+    out.put("ior_strength", config.ior_strength);
+    out.close();
+  }
+
+  const fusion::PriorityConfig& priority = config.priority;
+  out.open("priority");
+  out.put("top_down_weight", priority.top_down_weight);
+  out.put("top_down_map", priority.top_down_map_path);
+  out.put("target_color", priority.target_color);
+  out.put("target_color_sigma", priority.target_color_sigma);
+  if (reader == Reader::SecondStage)
+  {
+    out.put("object_value_weight", priority.object_value_weight);
+    out.put("location_history_weight", priority.location_history_weight);
+    out.put("location_history_decay", priority.location_history_decay);
+    out.put("location_history_radius", priority.location_history_radius);
+    out.put("object_value_per_selection", priority.object_value_per_selection);
+    out.put("object_value_decay", priority.object_value_decay);
+  }
+  out.put("top_down_factor", config.top_down_weights.factor);
+  if (!config.top_down_weights.weights.empty())
+  {
+    out.open("top_down_weights"); // a std::map: already in key order
+    for (const auto& entry : config.top_down_weights.weights)
+    {
+      out.put(entry.first, entry.second);
+    }
+    out.close();
+  }
+  out.close();
+
+  return out.str();
+}
+
+void require_keys_take_effect(const std::set<std::string>& given, const std::vector<InertKey>& inert,
+                              const std::string& mode)
+{
+  std::string problems;
+  for (const auto& entry : inert)
+  {
+    // A section entry also covers its keys, but one line per section is enough.
+    if (given.count(entry.key) > 0)
+    {
+      problems += "\n  " + entry.key + ": " + entry.reason;
+    }
+  }
+  if (!problems.empty())
+  {
+    throw std::runtime_error("the config sets keys that have no effect under " + mode +
+                             ". Remove them, so that the file says what runs:" + problems);
   }
 }
 

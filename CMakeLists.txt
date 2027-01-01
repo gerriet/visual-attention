@@ -55,6 +55,7 @@ add_library(attention_core STATIC
     src/features/phase_spectrum_feature.cpp
     src/features/minimum_barrier_feature.cpp
     src/util/haar_cascade.cpp
+    src/util/sha256.cpp
     src/features/debug_context.cpp
     src/features/feature_registry.cpp
     src/fusion/fusion.cpp
@@ -72,11 +73,29 @@ add_library(attention_core STATIC
     src/system/processor.cpp
     src/system/live_demonstrator.cpp
     src/config/config_loader.cpp
+    src/config/canonical_yaml.cpp
     src/visualization/visualizer.cpp
     src/io/result_writer.cpp
     src/io/scanpath_writer.cpp
     src/io/trace_writer.cpp
+    src/io/provenance.cpp
+    ${CMAKE_BINARY_DIR}/generated/build_info.cpp
 )
+
+# The git revision the binary is built from goes into every output (the
+# provenance block, docs/INTERCHANGE_FORMAT.md). It is looked up at build time,
+# on every build, and the generated file is rewritten only when it changes.
+add_custom_target(attention_build_info
+    COMMAND ${CMAKE_COMMAND}
+            -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DOUT=${CMAKE_BINARY_DIR}/generated/build_info.cpp
+            -DBUILD_TYPE=$<CONFIG>
+            -P ${CMAKE_SOURCE_DIR}/cmake/build_info.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/build_info.cpp
+    COMMENT "Looking up the git revision"
+    VERBATIM
+)
+add_dependencies(attention_core attention_build_info)
 target_include_directories(attention_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(attention_core SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(attention_core PUBLIC ${OpenCV_LIBS} ${YAML_CPP_TARGET})

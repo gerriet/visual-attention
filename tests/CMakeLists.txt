@@ -13,7 +13,7 @@ if(NOT Catch2_FOUND)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
-add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp test_h2_controls.cpp)
+add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp test_h2_controls.cpp test_provenance.cpp)
 target_link_libraries(characterization_tests PRIVATE attention_core Catch2::Catch2WithMain)
 target_compile_definitions(characterization_tests PRIVATE
     ATTENTION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -81,6 +81,18 @@ foreach(mode batch sequence attend live)
         COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-such-flag)
     set_tests_properties(unknown_flag_rejected_${mode} PROPERTIES PASS_REGULAR_EXPRESSION "--no-such-flag")
 endforeach()
+# A run describes itself, and a profile is held to its mode. These three need
+# no Python; eval/tests/test_cli_provenance.py (in eval_unit) checks the rest.
+add_test(NAME version_names_the_build COMMAND attention --version)
+set_tests_properties(version_names_the_build PROPERTIES
+    PASS_REGULAR_EXPRESSION "\"revision\": \"([0-9a-f]+|unknown)\"")
+add_test(NAME print_config_attend
+    COMMAND attention --attend /no/such/stream --config ${CMAKE_SOURCE_DIR}/configs/attend.yaml --print-config)
+set_tests_properties(print_config_attend PROPERTIES PASS_REGULAR_EXPRESSION "  behavior: exploration")
+add_test(NAME inert_keys_refused_attend
+    COMMAND attention --attend ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-save-frames
+            --config ${CMAKE_SOURCE_DIR}/configs/modern.yaml)
+set_tests_properties(inert_keys_refused_attend PROPERTIES PASS_REGULAR_EXPRESSION "have no effect under --attend")
 add_test(NAME unknown_flag_rejected_image
     COMMAND attention ${CMAKE_SOURCE_DIR}/data/test_images/inputc.png --no-display --no-such-flag)
 set_tests_properties(unknown_flag_rejected_image PROPERTIES PASS_REGULAR_EXPRESSION "--no-such-flag")
@@ -108,14 +120,16 @@ set_tests_properties(alt_features_profile PROPERTIES
 
 # kalman-mot selection backend (docs/SELECTION_BACKENDS.md): detection + Kalman
 # multi-object tracking as an alternative to the neural field, exercised across
-# frames of the motion sequence via the live path.
+# frames of the motion sequence. In --sequence, the stream mode that outputs the
+# first stage's peaks: the live path this ran on before selects from object
+# files and never read what kalman-mot produced.
 add_test(NAME kalman_mot_stream
-    COMMAND attention --live ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq
+    COMMAND attention --sequence ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq
             --config ${CMAKE_SOURCE_DIR}/configs/kalman.yaml
-            --no-display --frames 3 --output ${CMAKE_BINARY_DIR}/kalman_smoke
+            --output ${CMAKE_BINARY_DIR}/kalman_smoke
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(kalman_mot_stream PROPERTIES
-    PASS_REGULAR_EXPRESSION "Live complete: 3 frames")
+    PASS_REGULAR_EXPRESSION "Sequence processing complete")
 
 # ...and that kalman-mot actually emits peaks through the config path (a still,
 # deterministic): guards against a regression to silently-empty selection that
@@ -193,6 +207,8 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME eval_unit
             COMMAND ${EVAL_PYTHON} -m unittest discover -s tests
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/eval)
+        # tests/test_cli_provenance.py drives the binary; without the variable it skips.
+        set_tests_properties(eval_unit PROPERTIES ENVIRONMENT "ATTENTION_BINARY=$<TARGET_FILE:attention>")
 
         # M17 priority-map search, smoke: 1 seed through all four ablation arms
         # (scene generation needs numpy, hence the venv). "summary:" prints only

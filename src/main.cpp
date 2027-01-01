@@ -3,6 +3,7 @@
 
 #include "attention/config/config_loader.h"
 #include "attention/fusion/top_down_weights.h"
+#include "attention/io/provenance.h"
 #include "attention/io/result_writer.h"
 #include "attention/io/scanpath_writer.h"
 #include "attention/io/trace_writer.h"
@@ -19,14 +20,64 @@
 #include <iostream>
 #include <memory>
 #include <opencv2/opencv.hpp>
+#include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 // Add a feature the CLI mode wants (stereo, onset) unless the config already
 // mentions it: a weight, or `enabled: false`, from --config stands.
+// --print-config: every mode resolves its configuration as usual, prints it
+// instead of running, and stops. Set once in main() before any mode starts.
+bool g_print_config = false;
+// The configuration the running mode resolved to, as print_config_and_stop() last saw it.
+std::string g_resolved_config;
+
+/**
+ * Call where a mode has its final configuration and has not yet done any work.
+ * @return true if the mode should stop: the text was printed to stdout, and
+ *         nothing else was, so the output can be piped into `shasum -a 256` (the
+ *         config hash of the outputs) or saved as a profile.
+ */
+bool print_config_and_stop(const std::string& resolved_config)
+{
+  g_resolved_config = resolved_config;
+  if (g_print_config)
+  {
+    std::cout << resolved_config;
+  }
+  return g_print_config;
+}
+
+/**
+ * For a mode that writes pictures into a directory: the run's provenance as
+ * <directory>/attention_run.json. A picture cannot say what produced it, so the
+ * directory does. The object is the one the JSON outputs carry
+ * (docs/INTERCHANGE_FORMAT.md, "Provenance"), with the configuration
+ * --print-config prints for the same arguments.
+ *
+ * Precondition: print_config_and_stop() was called, which every mode does once
+ * its configuration is final.
+ * A directory that cannot be written gets a warning and not an error: the
+ * pictures the mode is about to write there fail the same way, on their own.
+ */
+void record_run(const fs::path& directory, const unsigned* seed = nullptr)
+{
+  std::error_code ignored;
+  fs::create_directories(directory, ignored);
+  const fs::path path = directory / "attention_run.json";
+  std::ofstream out(path.string());
+  out << "{\n  \"schema\": \"attention-run/v1\",\n  \"provenance\": "
+      << attention::io::provenance_json(g_resolved_config, seed, "  ") << "\n}\n";
+  if (!out)
+  {
+    std::cerr << "Warning: could not write the run record " << path.string() << std::endl;
+  }
+}
+
 void add_feature_if_absent(attention::pipeline::PipelineConfig& config, const std::string& type, float weight)
 {
   for (auto& spec : config.features)
@@ -110,6 +161,7 @@ void process_sequence(const std::string& path, attention::pipeline::PipelineConf
   }
 
   const std::string out_base = output_base.empty() ? "results/sequence" : output_base;
+  record_run(out_base);
   size_t processed = 0;
   pipeline.process_stream(
       *source,
@@ -167,20 +219,26 @@ struct AttendOptions
   std::string output_dir;
   std::string emit_scanpath;
   bool user_config = false;
+  // The options from here to mog2_max_rois override a key of the profile's
+  // attention_system: section. Unset (empty, negative, not given) keeps what
+  // the profile says, so that a profile alone can describe a run.
   std::string behavior;
   float ior_radius = -1.0f;
   float ior_decay = -1.0f;
   bool motion_prediction = false;
   bool appearance_matching = false;
-  std::string system_yaml;               // the config's attention_system: section (M19)
-  std::vector<std::string> processors;   // recognition processors on attended ROIs (M13)
-  std::string process_cadence = "dwell"; // dwell | frame | full-frame
-  float roi_margin = -1.0f;              // <0 = keep the config default
-  std::string controller = "attention";  // attention | none | mog2 | random-window (H2 controls)
-  int process_stride = 1;                // full-frame detector on every k-th frame
-  unsigned seed = 0;                     // random behavior / random-window generator
-  std::string window_schedule;           // CSV frame,w,h for --controller random-window
-  int mog2_max_rois = 8;
+  std::string system_yaml;             // the config's attention_system: section (M19)
+  std::set<std::string> given;         // the keys the profile sets (ConfigLoader::Config::given)
+  bool processors_given = false;       // --processors, also with an empty list
+  std::vector<std::string> processors; // recognition processors on attended ROIs (M13)
+  std::string process_cadence;         // dwell | frame | full-frame
+  float roi_margin = -1.0f;
+  std::string controller; // attention | none | mog2 | random-window (H2 controls)
+  int process_stride = 0; // full-frame detector on every k-th frame
+  int mog2_max_rois = 0;
+  // Not configuration: which repetition this run is, and what it is fed.
+  unsigned seed = 0;                // random behavior / random-window generator
+  std::string window_schedule;      // CSV frame,w,h for --controller random-window
   int max_frames = 0;               // 0 = whole stream
   bool save_frames = true;          // per-frame objects.png (off for sweeps)
   std::string right_dir;            // stereo: the right images of the pair sequence
@@ -240,45 +298,87 @@ void add_shadow(attention::system::AttentionSystem& sys, const std::string& spec
   {
     throw std::runtime_error("--shadow supports the IOR family only (greedy, spatial-ior, spatial-ior-mc, object-ior)");
   }
-  sys.add_shadow_behavior(tag, attention::system::create_behavior(behavior, params));
+  sys.add_shadow_behavior(tag, behavior, params);
 }
 
-attention::system::AttentionSystem::ProcessorCadence parse_cadence(const std::string& name)
+// --attend and --live select the focus from object files through a behavior.
+// The first stage's own selection has no reader there: its strategy, its
+// parameters and the peak budget change no scanpath, no object file and no
+// frame (checked key by key, docs/FIXES_2026-12.md under SYS-1). A profile
+// that sets them looks like an arm it is not, which is how the random control
+// of H2 ran as plain attention, so they are refused.
+//
+// Two values stay legal because they claim nothing: "none", and "nms", which
+// the profiles written before "none" existed use as the cheap placeholder
+// (configs/thesis/attend*.yaml, which are frozen). With nothing set the first
+// stage selects nothing.
+//
+// @param field_clusters attention_system.cluster_source is field: the second
+//        stage then reads selection_params as its own field's parameters.
+void resolve_first_stage_selection(attention::pipeline::PipelineConfig& pipeline, const std::set<std::string>& given,
+                                   bool field_clusters, const std::string& mode)
 {
-  using Cadence = attention::system::AttentionSystem::ProcessorCadence;
-  if (name == "dwell")
+  std::vector<attention::config::InertKey> inert;
+  const std::string selection = pipeline.effective_selection();
+  const bool selection_given = given.count("pipeline.selection") > 0 || pipeline.enable_ior;
+  if (selection_given && selection != "nms" && selection != "none")
   {
-    return Cadence::PerDwell;
+    std::string reason = "'selection: " + selection +
+                         "' cannot take effect here, the focus is chosen by the behavior from object files and the "
+                         "pipeline's peaks are not used. Leave it out or write none.";
+    if (selection == "random")
+    {
+      reason +=
+          " The random controls of this mode are --behavior random (a random object file) and --controller "
+          "random-window (see configs/control_random_roi.yaml).";
+    }
+    else if (selection == "ior")
+    {
+      reason += " Inhibition of return in this mode is attention_system.behavior: spatial-ior or object-ior.";
+    }
+    else if (selection == "neural-field" || selection == "neural-field-3d")
+    {
+      reason +=
+          " A neural field in this mode is attention_system.cluster_source: field, which takes its "
+          "parameters from selection_params.";
+    }
+    inert.push_back({given.count("pipeline.selection") > 0 ? "pipeline.selection" : "peaks.enable_ior", reason});
   }
-  if (name == "frame")
+  if (!field_clusters)
   {
-    return Cadence::EveryFrame;
+    inert.push_back({"pipeline.selection_params",
+                     "parameters of the first stage's selection, which is not used here. Only "
+                     "attention_system.cluster_source: field reads them, as its field's parameters."});
   }
-  if (name == "full-frame")
+  inert.push_back({"peaks",
+                   "the peak budget limits the first stage's peaks, which are not used here. What becomes an "
+                   "object is set by attention_system: segment_fraction, segment_min, min_cluster_size."});
+  attention::config::require_keys_take_effect(given, inert, mode);
+  if (!selection_given)
   {
-    return Cadence::FullFrame;
+    pipeline.selection = "none";
   }
-  throw std::runtime_error("Unknown --process-cadence '" + name + "' (expected: dwell, frame, full-frame)");
 }
 
-// --attend and --live select the focus from object files through a behavior;
-// the pipeline's own peak selection never feeds them (nms/ior only carry the
-// field parameters of attention_system, see configs/thesis/attend_field.yaml).
-// A `selection: random` there would run and look like a random control while
-// changing nothing, so refuse it instead of producing a mislabelled arm.
-void require_selection_takes_effect(const attention::pipeline::PipelineConfig& pipeline, const std::string& mode)
+// The modes that stop after the first stage (single image, --stereo, --batch,
+// --sequence) never build a second stage, so nothing in them reads the
+// attention_system section or the priority channels that live on object files
+// and on the focus history. A profile written for --attend would run here as
+// its first stage alone and be taken for the whole.
+void require_first_stage_profile(const std::set<std::string>& given, const std::string& mode)
 {
-  if (pipeline.effective_selection() == "random")
-  {
-    throw std::runtime_error(mode +
-                             ": 'selection: random' cannot take effect here, the focus is chosen by the behavior "
-                             "from object files and the pipeline's peaks are not used. Use a config without it. "
-                             "The random controls of this mode are --behavior random (a random object file) and "
-                             "--controller random-window (see configs/control_random_roi.yaml).");
-  }
+  const std::string second_stage = "read by the second stage only, which this mode does not run (--attend does).";
+  attention::config::require_keys_take_effect(given,
+                                              {{"attention_system", second_stage},
+                                               {"priority.object_value_weight", second_stage},
+                                               {"priority.object_value_per_selection", second_stage},
+                                               {"priority.object_value_decay", second_stage},
+                                               {"priority.location_history_weight", second_stage},
+                                               {"priority.location_history_decay", second_stage},
+                                               {"priority.location_history_radius", second_stage}},
+                                              mode);
 }
 
-// frame,width,height per line: the ROI schedule the random-window control replays.
 std::vector<attention::system::AttentionSystem::ScheduledWindow> read_window_schedule(const std::string& path)
 {
   std::ifstream in(path);
@@ -306,34 +406,11 @@ std::vector<attention::system::AttentionSystem::ScheduledWindow> read_window_sch
   return schedule;
 }
 
-attention::system::AttentionSystem::Controller parse_controller(const std::string& name)
-{
-  using Controller = attention::system::AttentionSystem::Controller;
-  if (name == "attention")
-  {
-    return Controller::Attention;
-  }
-  if (name == "none")
-  {
-    return Controller::None;
-  }
-  if (name == "mog2")
-  {
-    return Controller::Mog2;
-  }
-  if (name == "random-window")
-  {
-    return Controller::RandomWindow;
-  }
-  throw std::runtime_error("Unknown --controller '" + name + "' (expected: attention, none, mog2, random-window)");
-}
-
 // Run the AttentionSystem (second stage + behavior) over a temporal sequence
 // (image directory or video) and emit its scanpath.
 void process_attend(const std::string& path, attention::pipeline::PipelineConfig& pipeline_config,
                     const AttendOptions& opt)
 {
-  require_selection_takes_effect(pipeline_config, "--attend");
   if (!opt.right_dir.empty())
   {
     require_stereo_feature(pipeline_config, "--attend --right");
@@ -345,6 +422,9 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
 
   attention::system::AttentionSystem::Config cfg;
   attention::system::AttentionSystem::apply_config_yaml(opt.system_yaml, cfg); // the config's attention_system:
+  resolve_first_stage_selection(pipeline_config, opt.given,
+                                cfg.cluster_source == attention::system::AttentionSystem::Config::ClusterSource::Field,
+                                "--attend");
   cfg.pipeline = pipeline_config;
   // The CLI tracking flags switch the aids on; they never switch a config's off.
   cfg.object_store.motion_prediction = cfg.object_store.motion_prediction || opt.motion_prediction;
@@ -361,16 +441,35 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   {
     cfg.ior_params.ior_decay = opt.ior_decay;
   }
-  cfg.processors = opt.processors;
-  cfg.processor_cadence = parse_cadence(opt.process_cadence);
+  if (opt.processors_given)
+  {
+    cfg.processors = opt.processors;
+  }
+  if (!opt.process_cadence.empty())
+  {
+    cfg.processor_cadence = attention::system::AttentionSystem::parse_cadence(opt.process_cadence);
+  }
   if (opt.roi_margin >= 0.0f)
   {
     cfg.roi_margin = opt.roi_margin;
   }
-  cfg.controller = parse_controller(opt.controller);
-  cfg.process_stride = opt.process_stride;
+  if (!opt.controller.empty())
+  {
+    cfg.controller = attention::system::AttentionSystem::parse_controller(opt.controller);
+  }
+  if (opt.process_stride > 0)
+  {
+    cfg.process_stride = opt.process_stride;
+  }
+  if (opt.mog2_max_rois > 0)
+  {
+    cfg.mog2_max_rois = opt.mog2_max_rois;
+  }
   cfg.random_seed = opt.seed;
-  cfg.mog2_max_rois = opt.mog2_max_rois;
+  if (print_config_and_stop(attention::system::AttentionSystem::config_yaml(cfg)))
+  {
+    return;
+  }
   if (cfg.controller == attention::system::AttentionSystem::Controller::RandomWindow)
   {
     if (opt.window_schedule.empty())
@@ -422,6 +521,21 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   attention::pipeline::LimitedFrameSource limited(*source, opt.max_frames);
 
   const std::string out_base = opt.output_dir.empty() ? "results/attend" : opt.output_dir;
+  // The per-frame picture shows the object files on the pipeline's frame. The
+  // baseline controllers run neither, so there is nothing to draw: without this
+  // they stopped with an OpenCV assertion unless --no-save-frames was given.
+  const bool save_frames =
+      opt.save_frames && cfg.controller == attention::system::AttentionSystem::Controller::Attention;
+  if (opt.save_frames && !save_frames)
+  {
+    std::cout << "Attend: --controller " << attention::system::AttentionSystem::controller_name(cfg.controller)
+              << " builds no object files; no per-frame objects.png is written" << std::endl;
+  }
+  if (save_frames)
+  {
+    const unsigned seed = cfg.random_seed;
+    record_run(out_base, &seed);
+  }
   std::unique_ptr<attention::io::TraceWriter> trace;
   if (!opt.emit_trace.empty())
   {
@@ -436,7 +550,7 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
                        }
                        std::ostringstream name;
                        name << "frame_" << std::setw(4) << std::setfill('0') << s.frame_index();
-                       if (opt.save_frames)
+                       if (save_frames)
                        {
                          fs::path dir = fs::path(out_base) / name.str();
                          fs::create_directories(dir);
@@ -502,7 +616,6 @@ std::vector<std::string> split_csv(const std::string& s)
 void process_live(const std::string& source, attention::system::LiveDemonstrator::Config cfg, bool display,
                   int max_frames, const std::string& output_dir)
 {
-  require_selection_takes_effect(cfg.system.pipeline, "--live");
   std::unique_ptr<attention::pipeline::FrameSource> src;
   if (fs::is_directory(source))
   {
@@ -524,6 +637,10 @@ void process_live(const std::string& source, attention::system::LiveDemonstrator
     cv::namedWindow(window, cv::WINDOW_AUTOSIZE);
   }
   const std::string out_base = output_dir.empty() ? "results/live" : output_dir;
+  if (!display)
+  {
+    record_run(out_base);
+  }
 
   attention::core::Frame frame;
   int count = 0;
@@ -608,6 +725,7 @@ void process_batch(const std::string& directory, const attention::pipeline::Pipe
   // callback after each frame
   attention::pipeline::ImageListSource source(image_paths);
   size_t processed_count = 0;
+  std::set<std::string> recorded_bases; // output directories that have their run record
 
   pipeline.process_stream(
       source,
@@ -624,16 +742,13 @@ void process_batch(const std::string& directory, const attention::pipeline::Pipe
                   << p.get_saliency_map().peaks.size() << " peaks, " << timing.total_ms() << " ms" << std::endl;
 
         // Determine output directory
-        fs::path output_dir;
-        if (!output_base.empty())
-        {
-          output_dir = fs::path(output_base) / filename;
-        }
-        else
-        {
-          output_dir = input_path.parent_path() / "results_batch" / filename;
-        }
+        const fs::path base = output_base.empty() ? input_path.parent_path() / "results_batch" : fs::path(output_base);
+        const fs::path output_dir = base / filename;
         fs::create_directories(output_dir);
+        if (recorded_bases.insert(base.string()).second)
+        {
+          record_run(base);
+        }
 
         // Save original
         cv::imwrite((output_dir / "00_original.png").string(), frame.image);
@@ -774,6 +889,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
       << std::endl;
   out << "  " << program_name << " --live <camera|video|dir> [--config configs/live.yaml] [--processors a,b]"
       << std::endl;
+  out << "  " << program_name << " <any of the above> --print-config" << std::endl;
+  out << "  " << program_name << " --version" << std::endl;
   out << "  " << program_name << " --help" << std::endl;
   out << std::endl;
   out << "Examples:" << std::endl;
@@ -788,11 +905,22 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << std::endl;
   out << "Options:" << std::endl;
   out << "  --no-display         Process without displaying windows (saves to results/)" << std::endl;
-  out << "  --config             Load configuration from YAML file" << std::endl;
+  out << "  --config             Load configuration from YAML file. A key that has no effect in the" << std::endl;
+  out << "                       mode is refused, so that the file says what runs" << std::endl;
+  out << "  --print-config       Print the configuration the run resolves to and stop. It is canonical" << std::endl;
+  out << "                       YAML, loads as a profile for the same mode, and its SHA-256 is the" << std::endl;
+  out << "                       config hash in the provenance block of every output" << std::endl;
+  out << "  --version            Print the git revision and the build as JSON" << std::endl;
   out << "  --batch              Process all images in directory, save features separately" << std::endl;
   out << "  --stereo <l> <r>     Process a stereo pair (adds a disparity/depth channel)" << std::endl;
   out << "  --sequence <path>    Process a directory or video as a temporal stream (onset/motion)" << std::endl;
-  out << "  --attend <path>      Run the full attention system (object files + behavior) over a stream" << std::endl;
+  out << "  --attend <path>      Run the full attention system (object files + behavior) over a stream." << std::endl;
+  out << "                       Its options below (--behavior to --mog2-max-rois) override the keys of" << std::endl;
+  out << "                       the same name in the profile's attention_system: section" << std::endl;
+  out << "  --behavior <name>    exploration (default), identification, greedy, spatial-ior," << std::endl;
+  out << "                       spatial-ior-mc, object-ior, random" << std::endl;
+  out << "  --ior-radius <px>, --ior-decay <f>  Inhibition of the IOR behaviors (profile: ior.radius, ior.decay)"
+      << std::endl;
   out << "  --emit-scanpath <p>  Write the scanpath JSON (with --attend)" << std::endl;
   out << "  --shadow <spec>      (--attend, repeatable) extra IOR behavior on the same object files: " << std::endl;
   out << "                       tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]; scanpaths go to --shadow-dir"
@@ -815,7 +943,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "                       subtraction gate), random-window (needs --window-schedule frame,w,h CSV)" << std::endl;
   out << "  --process-stride <k> Full-frame detector on every k-th frame only (temporal-subsampling control)"
       << std::endl;
-  out << "  --seed <n>           Seed of --behavior random and of the random-window controller" << std::endl;
+  out << "  --seed <n>           Seed of --behavior random and of the random-window controller. Not a" << std::endl;
+  out << "                       profile key: recorded beside the config hash, not in it" << std::endl;
   out << "  --mog2-max-rois <n>  Largest foreground components kept per frame by --controller mog2 (default 8)"
       << std::endl;
   out << "  --no-save-frames     Skip per-frame objects.png in --attend (faster sweeps)" << std::endl;
@@ -840,8 +969,27 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  --no-debug-save      Don't save debug images to disk" << std::endl;
 }
 
-int main(int argc, char** argv)
+int main(int raw_argc, char** raw_argv)
 {
+  // Every output records how the process was called, --print-config included.
+  attention::io::set_command_line(raw_argc, raw_argv);
+
+  // --print-config may stand anywhere; the modes below never see it.
+  std::vector<char*> arguments;
+  for (int i = 0; i < raw_argc; ++i)
+  {
+    if (i > 0 && std::string(raw_argv[i]) == "--print-config")
+    {
+      g_print_config = true;
+    }
+    else
+    {
+      arguments.push_back(raw_argv[i]);
+    }
+  }
+  const int argc = static_cast<int>(arguments.size());
+  char** argv = arguments.data();
+
   // Check command line arguments
   if (argc < 2)
   {
@@ -851,6 +999,11 @@ int main(int argc, char** argv)
   if (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")
   {
     print_usage(argv[0], std::cout);
+    return 0;
+  }
+  if (std::string(argv[1]) == "--version")
+  {
+    std::cout << attention::io::build_json() << std::endl;
     return 0;
   }
 
@@ -889,6 +1042,11 @@ int main(int argc, char** argv)
           reject_argument("--batch", arg);
         }
       }
+      require_first_stage_profile(config.given, "--batch");
+      if (print_config_and_stop(attention::config::pipeline_yaml(config.pipeline)))
+      {
+        return 0;
+      }
       process_batch(directory, config.pipeline, output_dir);
       return 0;
     }
@@ -921,6 +1079,11 @@ int main(int argc, char** argv)
           reject_argument("--sequence", arg);
         }
       }
+      require_first_stage_profile(config.given, "--sequence");
+      if (print_config_and_stop(attention::config::pipeline_yaml(config.pipeline)))
+      {
+        return 0;
+      }
       process_sequence(seq_path, config.pipeline, output_dir);
       return 0;
     }
@@ -937,9 +1100,10 @@ int main(int argc, char** argv)
       std::string output_dir;
       bool display = true;
       int max_frames = 0;
+      bool processors_given = false;
       attention::system::LiveDemonstrator::Config live_cfg;
       // Built-in defaults unless --config is given (configs/live.yaml is the
-      // tuned live profile: quarter-res symmetry, fixed field iterations).
+      // tuned live profile: symmetry at one coarse scale).
       config = attention::config::ConfigLoader::create_default();
       for (int i = 3; i < argc; ++i)
       {
@@ -951,6 +1115,7 @@ int main(int argc, char** argv)
         else if (arg == "--processors" && i + 1 < argc)
         {
           live_cfg.processors = split_csv(argv[++i]);
+          processors_given = true;
         }
         else if (arg == "--output" && i + 1 < argc)
         {
@@ -974,7 +1139,39 @@ int main(int argc, char** argv)
         }
       }
       attention::system::AttentionSystem::apply_config_yaml(config.attention_system_yaml, live_cfg.system);
+      resolve_first_stage_selection(
+          config.pipeline, config.given,
+          live_cfg.system.cluster_source == attention::system::AttentionSystem::Config::ClusterSource::Field, "--live");
+      // The demonstrator runs the processors itself, on every frame's focus at
+      // native resolution. The keys that schedule them under --attend have no
+      // reader here, and the system inside the demonstrator must not run the
+      // same processors a second time on the downscaled frame.
+      const std::string own_loop =
+          "schedules the processors under --attend; the live demonstrator runs them on the "
+          "focus of every frame.";
+      attention::config::require_keys_take_effect(config.given,
+                                                  {{"attention_system.controller", own_loop},
+                                                   {"attention_system.process_cadence", own_loop},
+                                                   {"attention_system.process_stride", own_loop},
+                                                   {"attention_system.process_repeat_frames", own_loop},
+                                                   {"attention_system.mog2_width", own_loop},
+                                                   {"attention_system.mog2_max_rois", own_loop}},
+                                                  "--live");
+      if (!processors_given && config.given.count("attention_system.processors") > 0)
+      {
+        live_cfg.processors = live_cfg.system.processors;
+      }
+      live_cfg.system.processors.clear();
       live_cfg.system.pipeline = config.pipeline;
+      {
+        // What runs, in the profile's terms: the processors are the demonstrator's.
+        attention::system::AttentionSystem::Config shown = live_cfg.system;
+        shown.processors = live_cfg.processors;
+        if (print_config_and_stop(attention::system::AttentionSystem::config_yaml(shown, false)))
+        {
+          return 0;
+        }
+      }
       process_live(source, live_cfg, display, max_frames, output_dir);
       return 0;
     }
@@ -1038,6 +1235,7 @@ int main(int argc, char** argv)
         else if (arg == "--processors" && i + 1 < argc)
         {
           opt.processors = split_csv(argv[++i]);
+          opt.processors_given = true;
         }
         else if (arg == "--process-cadence" && i + 1 < argc)
         {
@@ -1089,6 +1287,7 @@ int main(int argc, char** argv)
         }
       }
       opt.system_yaml = config.attention_system_yaml;
+      opt.given = config.given;
       process_attend(seq_path, config.pipeline, opt);
       return 0;
     }
@@ -1140,6 +1339,10 @@ int main(int argc, char** argv)
         {
           reject_argument("--learn-weights", arg);
         }
+      }
+      if (print_config_and_stop(attention::config::pipeline_yaml(config.pipeline)))
+      {
+        return 0;
       }
       if (examples.empty())
       {
@@ -1269,6 +1472,11 @@ int main(int argc, char** argv)
         add_feature_if_absent(config.pipeline, "stereo", 1.5f);
       }
       require_stereo_feature(config.pipeline, "--stereo");
+      require_first_stage_profile(config.given, "--stereo");
+      if (print_config_and_stop(attention::config::pipeline_yaml(config.pipeline)))
+      {
+        return 0;
+      }
 
       attention::pipeline::AttentionPipeline pipeline(config.pipeline);
       std::cout << "Loading stereo pair: " << left_path << " | " << right_path << std::endl;
@@ -1285,7 +1493,7 @@ int main(int argc, char** argv)
         attention::io::ResultWriter::write_features(pipeline, emit_features_dir);
         std::cout << "✓ Saved feature maps: " << emit_features_dir << std::endl;
       }
-      fs::create_directories(config.output_dir);
+      record_run(config.output_dir);
       cv::Mat vis = pipeline.visualize(false);
       const std::string output_path = (fs::path(config.output_dir) / "stereo_output.png").string();
       cv::imwrite(output_path, vis);
@@ -1305,7 +1513,10 @@ int main(int argc, char** argv)
       {
         if (std::string(argv[i]) == "--config")
         {
-          std::cout << "Loading configuration from: " << argv[i + 1] << std::endl;
+          if (!g_print_config)
+          {
+            std::cout << "Loading configuration from: " << argv[i + 1] << std::endl;
+          }
           config = attention::config::ConfigLoader::load(argv[i + 1]);
           break;
         }
@@ -1368,6 +1579,11 @@ int main(int argc, char** argv)
         }
       }
 
+      require_first_stage_profile(config.given, "a single image");
+      if (print_config_and_stop(attention::config::pipeline_yaml(config.pipeline)))
+      {
+        return 0; // the configuration does not depend on the image, so none is needed
+      }
       if (config.input_image.empty())
       {
         std::cerr << "Error: no input image given, on the command line or as input.image in a config" << std::endl;
@@ -1438,7 +1654,7 @@ int main(int argc, char** argv)
     else
     {
       // Save to file
-      fs::create_directories(config.output_dir);
+      record_run(config.output_dir);
       std::string output_path = (fs::path(config.output_dir) / "pipeline_output.png").string();
       cv::imwrite(output_path, visualization);
       std::cout << "✓ Saved visualization: " << output_path << std::endl;

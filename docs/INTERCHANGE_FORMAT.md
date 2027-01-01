@@ -40,6 +40,7 @@ A result is two files side by side:
     "name": "attention-framework",
     "variant": "classic-weighted-sum"
   },
+  "provenance": { "see": "Provenance, below" },
   "params": { "free-form, generator-specific": "echo of the configuration" },
   "saliency_map": "result_saliency.png",
   "fixations": [
@@ -61,10 +62,75 @@ Field notes:
 - **`source.image`** is informational; comparators must not interpret it
   (golden files may contain paths from another machine).
 - **`params`** and **`timing_ms`** are generator-specific and not part of the
-  comparison contract.
+  comparison contract. Neither is **`provenance`**: it says what produced the
+  file, and two results that agree differ in it.
 - *Breaking* schema changes bump the version (`attention-result/v2`);
   consumers check the prefix. Additive optional fields are non-breaking and do
   **not** bump the version — consumers must ignore fields they don't know.
+
+## Provenance
+
+Every file the binary writes in one of the formats on this page (a result, a
+scanpath, a shadow scanpath, the index of a trace) carries a `provenance`
+object, so that the file itself answers what produced it:
+
+```json
+"provenance": {
+  "git": { "revision": "d5ce1937b68c4c19a708cde0bed2c1327487bbba", "dirty": false },
+  "build": { "type": "Release", "compiler": "gcc 13.3.0", "opencv": "4.6.0" },
+  "command_line": ["build/attention", "--attend", "clip.avi", "--config", "configs/attend.yaml", "--seed", "3"],
+  "seed": 3,
+  "config": {
+    "sha256": "d0e0dbf81279f249ba940ed49437969cfcdc7885ccc9beabb99c07e900919695",
+    "resolved": "pipeline:\n  fusion: weighted-sum\n  selection: nms\nfeatures:\n  ..."
+  }
+}
+```
+
+- **`git`** is the commit the binary was built from, looked up at build time.
+  `dirty` means tracked files differed from that commit when it was built.
+  Outside a checkout the revision is `"unknown"`. `attention --version` prints
+  `git` and `build` on their own.
+- **`command_line`** is the call as given, with one change: an argument that
+  starts with the home directory has `~` in its place, so that a file can be
+  shared without the account name.
+- **`config.resolved`** is the configuration the run resolved to, as canonical
+  YAML: the profile, the defaults it left alone, and the command-line options
+  that override it, with every key written out. Only the keys the mode reads
+  are in it. It is the text `attention <the same arguments> --print-config`
+  prints, and it loads as a profile for the same mode.
+- **`config.sha256`** is the SHA-256 of exactly that text: the config hash.
+  Two runs with the same hash ran the same configuration, whichever way it was
+  given. The text is canonical so that this holds across machines: numbers are
+  in their shortest exact form, and free-form parameter sections have their
+  keys sorted. The hash says nothing about the code; that is what `git` is for.
+  A strategy's own defaults, where a profile leaves them unset, are code.
+- **`seed`** is the run's seed where the mode has one (`--attend`), else
+  `null`. It is recorded beside the configuration and is not part of the hash,
+  so the repetitions of one arm share a hash and differ in the seed. A shadow
+  scanpath reports its own behavior and inhibition parameters in `resolved`.
+
+A mode that writes pictures into a directory (`--batch`, `--sequence`,
+`--live` without a display, `--attend` with its per-frame pictures, a single
+image or stereo pair) cannot put this into the pictures. It writes
+`attention_run.json` into that directory instead:
+
+```json
+{ "schema": "attention-run/v1", "provenance": { "...": "as above" } }
+```
+
+It describes the run that last wrote there. `--learn-weights`, which prints a
+profile fragment, and `--emit-features` on its own leave no record.
+
+Not recorded: the content of the input. The command line names it.
+
+The Python studies write the matching record into their summaries and, with
+every invocation, into `<out>/provenance.json` (`eval/run_provenance.py`): the
+checkout's revision, the command line, every seed argument, the hash of each
+profile file passed, and what the binary's `--version` reports. With
+`--resume`, a study stops if the binary or a profile differs from the ones
+that wrote the results already there; `--allow-mixed-resume` continues and
+records the mix.
 
 ## Scanpath format (`attention-scanpath/v1`)
 
@@ -76,6 +142,7 @@ above, written by `--attend --emit-scanpath`:
 {
   "schema": "attention-scanpath/v1",
   "generator": { "name": "attention-framework", "behavior": "exploration" },
+  "provenance": { "see": "Provenance, above" },
   "frames": 3,
   "scanpath": [
     { "frame": 0, "label": 1, "x": 29, "y": 142, "saliency": 0.62,
@@ -104,7 +171,7 @@ system saw and knew at each moment, which is what a visualization or a figure
 needs. Written by `--attend --emit-trace <dir>` (`io::TraceWriter`).
 
 ```
-<dir>/trace.json            index: frames, size, feature names, map scales
+<dir>/trace.json            index: frames, size, feature names, map scales, provenance
 <dir>/frame_0000/state.json focus + every object file, active and inactive
 <dir>/frame_0000/saliency.png          16-bit, fixed [0, 1]
 <dir>/frame_0000/field.png             16-bit, fixed [-2, 2]

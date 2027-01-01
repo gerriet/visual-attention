@@ -1,4 +1,6 @@
 #include "attention/system/attention_system.h"
+#include "attention/config/canonical_yaml.h"
+#include "attention/config/config_loader.h"
 #include "attention/config/yaml_reader.h"
 #include "attention/fusion/fusion_strategy.h"
 #include "attention/selection/neural_field_selection.h"
@@ -28,11 +30,79 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
     return;
   }
   reject_unknown_keys(node,
-                      {"cluster_source", "external_masks", "external_identity", "external_min_pixels",
-                       "camera_compensation", "camera_max_shift", "segment_fraction", "segment_min", "min_cluster_size",
-                       "segment_close", "max_cluster_fraction", "proto_objects", "proto_min_contrast",
-                       "proto_tolerance", "proto_window", "object_files"},
+                      {"behavior",
+                       "ior",
+                       "identification",
+                       "controller",
+                       "processors",
+                       "process_cadence",
+                       "process_stride",
+                       "process_repeat_frames",
+                       "roi_margin",
+                       "mog2_width",
+                       "mog2_max_rois",
+                       "cluster_source",
+                       "external_masks",
+                       "external_identity",
+                       "external_min_pixels",
+                       "camera_compensation",
+                       "camera_max_shift",
+                       "segment_fraction",
+                       "segment_min",
+                       "min_cluster_size",
+                       "segment_close",
+                       "max_cluster_fraction",
+                       "proto_objects",
+                       "proto_min_contrast",
+                       "proto_tolerance",
+                       "proto_window",
+                       "object_files"},
                       "attention_system");
+  // An unknown behavior or processor name is refused by the constructor, with
+  // the list of known names; nothing is constructed while reading.
+  read_param(node, "behavior", cfg.behavior);
+  if (const YAML::Node ior = node["ior"])
+  {
+    reject_unknown_keys(ior, {"radius", "strength", "decay", "object_cap"}, "attention_system.ior");
+    read_param(ior, "radius", cfg.ior_params.ior_radius);
+    read_param(ior, "strength", cfg.ior_params.ior_strength);
+    read_param(ior, "decay", cfg.ior_params.ior_decay);
+    read_param(ior, "object_cap", cfg.ior_params.object_cap);
+  }
+  if (const YAML::Node identification = node["identification"])
+  {
+    reject_unknown_keys(identification, {"confidence", "min_votes", "max_inspections", "dwell_frames"},
+                        "attention_system.identification");
+    read_param(identification, "confidence", cfg.identification_params.confidence);
+    read_param(identification, "min_votes", cfg.identification_params.min_votes);
+    read_param(identification, "max_inspections", cfg.identification_params.max_inspections);
+    read_param(identification, "dwell_frames", cfg.identification_params.dwell_frames);
+  }
+  if (node["controller"])
+  {
+    cfg.controller = parse_controller(node["controller"].as<std::string>());
+  }
+  if (const YAML::Node processors = node["processors"])
+  {
+    if (!processors.IsSequence())
+    {
+      throw std::runtime_error("attention_system.processors: expected a list, e.g. [face, region-descriptor]");
+    }
+    cfg.processors.clear();
+    for (const auto& name : processors)
+    {
+      cfg.processors.push_back(name.as<std::string>());
+    }
+  }
+  if (node["process_cadence"])
+  {
+    cfg.processor_cadence = parse_cadence(node["process_cadence"].as<std::string>());
+  }
+  read_param(node, "process_stride", cfg.process_stride);
+  read_param(node, "process_repeat_frames", cfg.process_repeat_frames);
+  read_param(node, "roi_margin", cfg.roi_margin);
+  read_param(node, "mog2_width", cfg.mog2_width);
+  read_param(node, "mog2_max_rois", cfg.mog2_max_rois);
   if (node["cluster_source"])
   {
     const std::string source = node["cluster_source"].as<std::string>();
@@ -98,6 +168,132 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
   read_param(files, "reid_colour_gate", store.reid_colour_gate);
   read_param(files, "reid_colour_veto", store.reid_colour_veto);
   read_param(files, "gate_growth", store.gate_growth);
+}
+
+AttentionSystem::Controller AttentionSystem::parse_controller(const std::string& name)
+{
+  for (const Controller controller :
+       {Controller::Attention, Controller::None, Controller::Mog2, Controller::RandomWindow})
+  {
+    if (name == controller_name(controller))
+    {
+      return controller;
+    }
+  }
+  throw std::runtime_error("Unknown controller '" + name + "' (expected: attention, none, mog2, random-window)");
+}
+
+const char* AttentionSystem::controller_name(Controller controller)
+{
+  switch (controller)
+  {
+  case Controller::Attention:
+    return "attention";
+  case Controller::None:
+    return "none";
+  case Controller::Mog2:
+    return "mog2";
+  case Controller::RandomWindow:
+    return "random-window";
+  }
+  return "attention";
+}
+
+AttentionSystem::ProcessorCadence AttentionSystem::parse_cadence(const std::string& name)
+{
+  for (const ProcessorCadence cadence :
+       {ProcessorCadence::PerDwell, ProcessorCadence::EveryFrame, ProcessorCadence::FullFrame})
+  {
+    if (name == cadence_name(cadence))
+    {
+      return cadence;
+    }
+  }
+  throw std::runtime_error("Unknown process cadence '" + name + "' (expected: dwell, frame, full-frame)");
+}
+
+const char* AttentionSystem::cadence_name(ProcessorCadence cadence)
+{
+  switch (cadence)
+  {
+  case ProcessorCadence::PerDwell:
+    return "dwell";
+  case ProcessorCadence::EveryFrame:
+    return "frame";
+  case ProcessorCadence::FullFrame:
+    return "full-frame";
+  }
+  return "dwell";
+}
+
+std::string AttentionSystem::config_yaml(const Config& cfg, bool with_scheduling)
+{
+  config::CanonicalYaml out;
+  out.append(config::pipeline_yaml(cfg.pipeline, config::Reader::SecondStage));
+
+  out.open("attention_system");
+  out.put("behavior", cfg.behavior);
+  out.open("ior");
+  out.put("radius", cfg.ior_params.ior_radius);
+  out.put("strength", cfg.ior_params.ior_strength);
+  out.put("decay", cfg.ior_params.ior_decay);
+  out.put("object_cap", cfg.ior_params.object_cap);
+  out.close();
+  out.open("identification");
+  out.put("confidence", cfg.identification_params.confidence);
+  out.put("min_votes", cfg.identification_params.min_votes);
+  out.put("max_inspections", cfg.identification_params.max_inspections);
+  out.put("dwell_frames", cfg.identification_params.dwell_frames);
+  out.close();
+  out.put("processors", cfg.processors);
+  out.put("roi_margin", cfg.roi_margin);
+  if (with_scheduling)
+  {
+    out.put("controller", controller_name(cfg.controller));
+    out.put("process_cadence", cadence_name(cfg.processor_cadence));
+    out.put("process_stride", cfg.process_stride);
+    out.put("process_repeat_frames", cfg.process_repeat_frames);
+    out.put("mog2_width", cfg.mog2_width);
+    out.put("mog2_max_rois", cfg.mog2_max_rois);
+  }
+
+  out.put("cluster_source", cfg.cluster_source == Config::ClusterSource::Field      ? "field"
+                            : cfg.cluster_source == Config::ClusterSource::External ? "external"
+                                                                                    : "saliency");
+  out.put("external_masks", cfg.external_masks);
+  out.put("external_identity", cfg.external_identity);
+  out.put("external_min_pixels", cfg.external_min_pixels);
+  out.put("camera_compensation", cfg.camera_compensation);
+  out.put("camera_max_shift", cfg.camera_max_shift);
+  out.put("segment_fraction", cfg.segment_fraction);
+  out.put("segment_min", cfg.segment_min);
+  out.put("min_cluster_size", cfg.min_cluster_size);
+  out.put("segment_close", cfg.segment_close);
+  out.put("max_cluster_fraction", cfg.max_cluster_fraction);
+  out.put("proto_objects", cfg.proto_objects);
+  out.put("proto_min_contrast", cfg.proto_min_contrast);
+  out.put("proto_tolerance", cfg.proto_tolerance);
+  out.put("proto_window", cfg.proto_window);
+
+  const ObjectFileStore::Config& store = cfg.object_store;
+  out.open("object_files");
+  out.put("correspondence", store.rule == ObjectFileStore::Rule::Thesis ? "thesis" : "position");
+  out.put("feature_tolerance", store.feature_tolerance);
+  out.put("feature_gate", store.feature_gate);
+  out.put("merge_resolve_frames", store.merge_resolve_frames);
+  out.put("features_by_name", store.features_by_name);
+  out.put("correspondence_radius", store.correspondence_radius);
+  out.put("max_inactive_age", store.max_inactive_age);
+  out.put("motion_prediction", store.motion_prediction);
+  out.put("appearance_matching", store.appearance_matching);
+  out.put("appearance_weight", store.appearance_weight);
+  out.put("persistent_identity", store.persistent_identity);
+  out.put("reid_colour_gate", store.reid_colour_gate);
+  out.put("reid_colour_veto", store.reid_colour_veto);
+  out.put("gate_growth", store.gate_growth);
+  out.close();
+  out.close();
+  return out.str();
 }
 
 namespace
@@ -929,9 +1125,10 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
   cost_.detector_ms += annotation.ms;
 }
 
-void AttentionSystem::add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior)
+void AttentionSystem::add_shadow_behavior(const std::string& tag, const std::string& behavior,
+                                          const IorBehavior::Params& ior_params)
 {
-  shadows_.push_back({tag, std::move(behavior), {}});
+  shadows_.push_back({tag, create_behavior(behavior, ior_params), {}, ior_params});
 }
 
 void AttentionSystem::reset_stage2()

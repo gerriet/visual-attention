@@ -53,6 +53,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
 from datasets import davis  # noqa: E402
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
 REPO = dynamic_ior.REPO
@@ -379,6 +380,7 @@ def main():
     ap.add_argument("--summarize-only", action="store_true",
                     help="summarize the sequences already finished under --out; run nothing")
     ap.add_argument("--resume", action="store_true", help="reuse the scanpaths already under --out")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
 
     # A shared machine: every attention subprocess (inherited from the pool workers) gets two
@@ -397,11 +399,12 @@ def main():
     suffix = "-camera" if args.camera_compensation else ""
     for name in chosen:
         out_dir = os.path.join(args.out, name + suffix)
+        record = guard_resume(out_dir, provenance(args), args.resume, args.allow_mixed_resume)[-1]
         per_seq = run_set(sets[name], args, out_dir)
         summary = summarize(per_seq)
         summary["per_sequence"] = per_seq
         summary["config"] = {k: v for k, v in vars(args).items()}
-        os.makedirs(out_dir, exist_ok=True)
+        summary["provenance"] = record
         with open(os.path.join(out_dir, "summary.json"), "w") as fh:
             json.dump(summary, fh, indent=2)
         print(format_summary(name + suffix, summary))

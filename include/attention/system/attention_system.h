@@ -243,19 +243,56 @@ class AttentionSystem
 
   /**
    * Apply a config file's `attention_system:` section (raw YAML, as kept by
-   * ConfigLoader) to `config`. Keys: segment_fraction, segment_min,
-   * cluster_source (saliency | field | external), external_masks (required
-   * for external), external_identity, external_min_pixels, camera_compensation, camera_max_shift,
-   * min_cluster_size, segment_close, max_cluster_fraction, proto_objects,
-   * proto_min_contrast, proto_tolerance, proto_window, and
-   * object_files: { correspondence (position | thesis), feature_tolerance,
-   * feature_gate, merge_resolve_frames, features_by_name,
-   * correspondence_radius, max_inactive_age, motion_prediction, appearance_matching,
-   * appearance_weight, persistent_identity, reid_colour_gate,
-   * reid_colour_veto, gate_growth }. Absent keys keep their defaults; an
-   * unknown key throws std::runtime_error (a typo must not pass silently).
+   * ConfigLoader) to `config`. Keys:
+   *  - what selects and what is run on the selection: behavior, ior: { radius,
+   *    strength, decay, object_cap }, identification: { confidence, min_votes,
+   *    max_inspections, dwell_frames }, controller (attention | none | mog2 |
+   *    random-window), processors: [names], process_cadence (dwell | frame |
+   *    full-frame), process_stride, process_repeat_frames, roi_margin,
+   *    mog2_width, mog2_max_rois;
+   *  - where the objects come from: cluster_source (saliency | field |
+   *    external), external_masks (required for external), external_identity,
+   *    external_min_pixels, camera_compensation, camera_max_shift,
+   *    segment_fraction, segment_min, min_cluster_size, segment_close,
+   *    max_cluster_fraction, proto_objects, proto_min_contrast,
+   *    proto_tolerance, proto_window;
+   *  - object_files: { correspondence (position | thesis), feature_tolerance,
+   *    feature_gate, merge_resolve_frames, features_by_name,
+   *    correspondence_radius, max_inactive_age, motion_prediction,
+   *    appearance_matching, appearance_weight, persistent_identity,
+   *    reid_colour_gate, reid_colour_veto, gate_growth }.
+   * Absent keys keep their defaults; an unknown key or an unknown name throws
+   * std::runtime_error (a typo must not pass silently).
+   *
+   * The seed and the window schedule are not keys: they say which repetition
+   * of a configuration a run is and what it is fed, not what the configuration
+   * is, and are given on the command line.
    */
   static void apply_config_yaml(const std::string& yaml, Config& config);
+
+  /**
+   * The resolved configuration of a run as canonical YAML text: the first
+   * stage's sections (config::pipeline_yaml for Reader::SecondStage, so
+   * without `peaks`, which nothing here reads) followed by `attention_system`
+   * with every key apply_config_yaml() reads, defaults included. Loading the
+   * text as a profile gives a configuration that prints to the same text.
+   * Its SHA-256 is the config hash in the provenance block of the outputs.
+   *
+   * random_seed and window_schedule are left out, see apply_config_yaml().
+   *
+   * @param with_scheduling false leaves out the keys that say where and when
+   *        processors run (controller, process_cadence, process_stride,
+   *        process_repeat_frames, mog2_width, mog2_max_rois). For the live
+   *        demonstrator, which runs its processors on every frame's focus and
+   *        reads none of them.
+   */
+  static std::string config_yaml(const Config& config, bool with_scheduling = true);
+
+  // The names of the enum values, as profiles and the command line spell them.
+  static Controller parse_controller(const std::string& name); ///< @throws on an unknown name
+  static const char* controller_name(Controller controller);
+  static ProcessorCadence parse_cadence(const std::string& name); ///< @throws on an unknown name
+  static const char* cadence_name(ProcessorCadence cadence);
 
   using FocusCallback = std::function<void(AttentionSystem&)>;
 
@@ -303,12 +340,13 @@ class AttentionSystem
    * identical object files. Valid only for behaviors that read the store and
    * do not depend on `last_selected_frame` (the IOR family, not Exploration).
    */
-  void add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior);
+  void add_shadow_behavior(const std::string& tag, const std::string& behavior, const IorBehavior::Params& ior_params);
   struct ShadowRun
   {
     std::string tag;
     std::unique_ptr<Behavior> behavior;
     std::vector<Focus> scanpath;
+    IorBehavior::Params ior_params; // what `behavior` was built with; its output reports them
   };
   const std::vector<ShadowRun>& shadow_runs() const { return shadows_; }
   const std::vector<ObjectFile>& active_files() const { return object_store_.active_files(); }

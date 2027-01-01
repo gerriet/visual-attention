@@ -15,6 +15,10 @@ Exchange results as **files**: a saliency map (16-bit PNG) plus a result JSON
 hash). Every model — the C++ pipeline, a C++ variant, or a Python model — emits
 the **same** format, documented in [INTERCHANGE_FORMAT.md](../INTERCHANGE_FORMAT.md).
 
+The config hash was not written until January 2027. Since then it is part of
+the `provenance` object of every file the binary writes; results from before
+carry none.
+
 ## Consequences
 
 - The evaluation harness consumes one format and never special-cases a model;

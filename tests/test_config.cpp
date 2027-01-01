@@ -449,7 +449,15 @@ TEST_CASE("JSON writers never emit nan or inf", "[result][json]")
   attention::io::ResultWriter::write(pipeline, (dir / "result.json").string());
   std::ifstream in((dir / "result.json").string());
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  CHECK(text.find("nan") == std::string::npos);
+  // Where a number stands, not anywhere in the text: the key "provenance"
+  // holds the letters n-a-n.
+  for (const char* bad : {": nan", ": -nan", ": inf", ": -inf", "[nan", " nan,"})
+  {
+    CAPTURE(bad);
+    CHECK(text.find(bad) == std::string::npos);
+  }
   CHECK(text.find("\"ior_strength\": null") != std::string::npos);
+  // ... and in the resolved configuration the provenance block quotes.
+  CHECK(text.find("ior_strength: null") != std::string::npos);
   fs::remove_all(dir);
 }

@@ -1,5 +1,6 @@
 #include "attention/io/scanpath_writer.h"
 #include "attention/io/json_number.h"
+#include "attention/io/provenance.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -60,9 +61,16 @@ void ScanpathWriter::write_shadow(const system::AttentionSystem& sys, const syst
   {
     throw std::runtime_error("ScanpathWriter: failed to open for writing: " + json_path);
   }
+  // The shadow's own configuration: the run's, with this behavior and its
+  // inhibition parameters in place of the main one's.
+  system::AttentionSystem::Config shadow_config = sys.config();
+  shadow_config.behavior = shadow.behavior->name();
+  shadow_config.ior_params = shadow.ior_params;
+  const unsigned seed = sys.config().random_seed;
   out << "{\n  \"schema\": \"attention-scanpath/v1\",\n  \"generator\": {\"name\": \"attention-framework\", "
       << "\"behavior\": \"" << escape_json(shadow.behavior->name()) << "\", \"shadow\": \"" << escape_json(shadow.tag)
-      << "\"},\n  \"frames\": " << sys.frame_index() << ",\n  \"scanpath\": [\n";
+      << "\"},\n  \"provenance\": " << provenance_json(system::AttentionSystem::config_yaml(shadow_config), &seed, "  ")
+      << ",\n  \"frames\": " << sys.frame_index() << ",\n  \"scanpath\": [\n";
   const auto& scanpath = shadow.scanpath;
   for (size_t i = 0; i < scanpath.size(); ++i)
   {
@@ -98,6 +106,9 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
   out << "    \"name\": \"attention-framework\",\n";
   out << "    \"behavior\": \"" << escape_json(sys.config().behavior) << "\"\n";
   out << "  },\n";
+  const unsigned seed = sys.config().random_seed;
+  out << "  \"provenance\": " << provenance_json(system::AttentionSystem::config_yaml(sys.config()), &seed, "  ")
+      << ",\n";
   out << "  \"frames\": " << sys.frame_index() << ",\n";
 
   // The scanpath: one focus per frame that produced one, in temporal order.
@@ -191,21 +202,7 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
     }
     // Honest cost accounting (H2 controls): detector vs everything else the arm needs.
     const auto& cost = sys.cost();
-    const char* controller = "attention";
-    switch (sys.config().controller)
-    {
-    case system::AttentionSystem::Controller::None:
-      controller = "none";
-      break;
-    case system::AttentionSystem::Controller::Mog2:
-      controller = "mog2";
-      break;
-    case system::AttentionSystem::Controller::RandomWindow:
-      controller = "random-window";
-      break;
-    case system::AttentionSystem::Controller::Attention:
-      break;
-    }
+    const char* controller = system::AttentionSystem::controller_name(sys.config().controller);
     out << "], \"controller\": \"" << controller << "\", \"frames\": " << cost.frames
         << ", \"frame_pixels\": " << cost.frame_pixels << ", \"detector_calls\": " << cost.detector_calls
         << ", \"detector_pixels\": " << cost.detector_pixels

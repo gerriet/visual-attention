@@ -33,9 +33,10 @@ demonstration:
 4. **Objects come from one place.** The only proposal source is a threshold on the
    fused saliency map. `Cluster` has no mask and no embedding, so a segmenter, a
    detector or a tracker cannot supply objects.
-5. **A run is not described by its outputs.** Behaviour, processors, cadence and
-   IOR parameters are command-line only; outputs carry no config hash, git
-   revision or seed.
+5. **A run was not described by its outputs.** Closed in January 2027:
+   behaviour, processors, cadence and IOR parameters are profile keys, and
+   every run records the git revision, the seed and the resolved configuration
+   with its hash (`docs/INTERCHANGE_FORMAT.md`, "Provenance").
 
 ## What works and should be kept
 
@@ -121,7 +122,7 @@ age, dwell, velocity. `Frame::timestamp` is the construction time and nothing
 reads it. The December velocity fix (divide by elapsed frames) is a symptom.
 Asynchronous recognition and dropped frames need real time.
 
-### State and provenance (ARCH-8, ARCH-9)
+### State (ARCH-8)
 
 `RunState` owns pipeline state only. `AttentionSystem` keeps a second previous
 frame, a second neural field and a second frame counter in private members, with
@@ -129,12 +130,9 @@ two reset paths. Strategy state is split three ways (RunState, `mutable` members
 system members), which is how the random selection's generator escaped the
 reset until it was fixed in December.
 
-ADR-0003 promises a config hash in the result JSON. It was never implemented.
-Outputs record no git revision, build, command line, effective configuration,
-input manifest or seed. Which profile the H8 confirmatory run used could not
-be answered from any artefact; the author had to supply it. For a project
-whose product is hypothesis verdicts, this is the largest reproducibility gap
-and the cheapest to close.
+Provenance (ARCH-9) is closed: see `docs/INTERCHANGE_FORMAT.md`, "Provenance".
+Still missing from it is a manifest of the input ([BUGS.md](BUGS.md),
+section 3).
 
 ### Smaller structural points
 
@@ -147,9 +145,9 @@ and the cheapest to close.
 - Three conventions for native-resolution regions, with the ROI margin code
   copied between `attention_system.cpp` and `live_demonstrator.cpp`, and a third
   in Python (ARCH-13).
-- The pipeline runs peak selection every frame even when the second stage
-  re-segments and ignores the peaks (ARCH-14). This is the mechanism behind the
-  inert `selection: random` control.
+- A profile that sets `selection: nms` for `--attend`, as the frozen second-stage
+  profiles do, still has the first stage select peaks that the second stage
+  ignores (ARCH-14). A profile that sets `none`, or nothing, does not.
 - One static library, a 1241-line `main.cpp` with seven hand-rolled option
   loops, and one monolithic test binary (ARCH-15).
 - Evaluation measures scanpath quality, not controller value. The mock VLM
@@ -231,8 +229,8 @@ Each step can be merged alone with the test suite and goldens green.
 
 | # | Step | Size | Risk to the frozen track |
 |---|---|---|---|
-| 1 | Provenance block in every output (git revision and dirty flag, build and OpenCV version, command line, effective config and its hash, input manifest, seeds); `--print-config`; Python studies copy it and refuse to `--resume` across a hash change | S | none (additive) |
-| 2 | Second-stage choices into YAML (`attention_system: {behavior, processors, cadence, roi_margin, ior}`), command line as override; replace the factory `if` chains with one `Registry<T>` | S | none; add a test that CLI-only and YAML-only runs give the same scanpath |
+| 1 | Done, except the input manifest: provenance block in every output, `--print-config`, the Python studies write the matching record and refuse to `--resume` across a changed binary or profile | S | none (additive) |
+| 2 | Done for the first half: second-stage choices are profile keys, the command line overrides, and a test checks that a CLI-only and a YAML-only run give the same scanpath and the same config hash. Open: replace the factory `if` chains with one `Registry<T>` | S | none |
 | 3 | One shared `roi_for(object, margin, frame)` used by `--attend`, the live path and exported crop boxes | S | none |
 | 4 | Name-keyed feature signatures and an explicit "unknown" instead of distance 0 on mismatch. An opt-in key for the first half exists (`object_files.features_by_name`) | S–M | medium: treat as a bug fix, verify the thesis goldens |
 | 5 | `FrameContext` with a clock; rate-based decays that equal today's constants at dt = 1 | M | low; assert equivalence |

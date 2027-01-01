@@ -68,6 +68,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 from vlm_backends import create_backend  # noqa: E402
 
@@ -616,6 +617,7 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="with --demo: exit non-zero unless fovea beats the token-matched uniform arm")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
@@ -627,6 +629,7 @@ def main():
             if re.search(r"(?m)^priority\s*:", fh.read()):
                 sys.exit("--top-down appends its own priority: section; use a --config without one")
     backend = create_backend(args.backend, **({"model": args.model} if args.model else {}))
+    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
     params = {
         "k": args.k, "fovea_side": args.fovea_side, "global_side": args.global_side,
         "full_max_side": args.full_max_side, "min_target_px": args.min_target_px,
@@ -698,7 +701,7 @@ def main():
     print(format_table(summary))
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": {k: v for k, v in vars(args).items()},
+        json.dump({"config": {k: v for k, v in vars(args).items()}, "provenance": record,
                    "backend": args.backend, "model": getattr(backend, "model", None),
                    "summary": summary}, fh, indent=2)
     # Per-item rows too (real_tokens land here when --count-tokens is on).
