@@ -18,6 +18,11 @@ class ScanpathWriter
 {
  public:
   static void write(const system::AttentionSystem& system, const std::string& json_path);
+
+  /// One shadow behavior's scanpath (AttentionSystem::add_shadow_behavior), same
+  /// schema as write() minus the final object list.
+  static void write_shadow(const system::AttentionSystem& system, const system::AttentionSystem::ShadowRun& shadow,
+                           const std::string& json_path);
 };
 
 } // namespace io

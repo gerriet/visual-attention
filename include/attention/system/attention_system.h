@@ -9,6 +9,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <opencv2/video/background_segm.hpp>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -97,8 +99,60 @@ class AttentionSystem
     long long total_ns = 0;
   };
 
+  /**
+   * What decides where recognition runs (H2 controls). Attention is the
+   * system: saliency pipeline + object files + behavior. The others are
+   * baselines that must NOT pay for (or use) the attention pipeline, so their
+   * controller cost is what a deployment of that baseline would pay:
+   *   None         detector only: the whole frame every process_stride-th frame
+   *                (needs ProcessorCadence::FullFrame); controller cost zero.
+   *   Mog2         cv::BackgroundSubtractorMOG2 + open/close + connected
+   *                components -> ROIs (the standard fixed-camera gate).
+   *   RandomWindow replays a schedule of (frame, w, h) windows at uniformly
+   *                random positions — the chance floor at matched pixels.
+   */
+  enum class Controller
+  {
+    Attention,
+    None,
+    Mog2,
+    RandomWindow
+  };
+
+  struct ScheduledWindow
+  {
+    int frame = 0;
+    int width = 0;
+    int height = 0;
+  };
+
+  // What the arm cost, split so arms compare on total ms: detector = the
+  // processors (recognition); controller = everything else the arm needs to
+  // decide where to run them (stage 1 + stage 2 for Attention, MOG2 for Mog2,
+  // nothing for None). Frame decode and per-frame callbacks are excluded.
+  struct RunCost
+  {
+    long long frames = 0;
+    long long frame_pixels = 0;    // sum of frame areas: the full-frame-every-frame budget
+    long long detector_pixels = 0; // pixels the processors actually scanned
+    long long detector_calls = 0;
+    double detector_ms = 0.0;
+    double controller_ms = 0.0;
+    double total_ms() const { return detector_ms + controller_ms; }
+  };
+
   struct Config
   {
+    Controller controller = Controller::Attention;
+    // Controller::None / FullFrame cadence: run the detector on frames whose
+    // index is a multiple of this (1 = every frame, ceil(N/k) runs in total).
+    int process_stride = 1;
+    // Seed of the "random" behavior and of Controller::RandomWindow; the
+    // generators restart from it on every run.
+    unsigned random_seed = 0;
+    std::vector<ScheduledWindow> window_schedule; // Controller::RandomWindow
+    int mog2_width = 320;                         // MOG2 works at this width (never upscaled)
+    int mog2_max_rois = 8;                        // largest components kept per frame
     pipeline::PipelineConfig pipeline;
     ObjectFileStore::Config object_store;
     std::string behavior = "exploration";
@@ -117,12 +171,25 @@ class AttentionSystem
     //     pipeline's own selection may stay "nms", so that no second field
     //     runs), its defaults otherwise. The segment_* and proto_* keys below
     //     do not apply.
+    //   External: an oracle / offline object source (H9, first slice of M21): one
+    //     cluster per object id of a label image read per frame from
+    //     external_masks (see external_clusters()). Saliency becomes a score on
+    //     the proposals; the segment_* and proto_* keys do not apply.
     enum class ClusterSource
     {
       Saliency,
-      Field
+      Field,
+      External
     };
     ClusterSource cluster_source = ClusterSource::Saliency;
+    // External source: directory of 8-bit single-channel label images named
+    // <frame stem>.png (pixel = object id, 0 = background); a frame without a
+    // file has no objects. A directory that does not exist is an error.
+    std::string external_masks;
+    // External source: the ids are the object files' labels (a perfect tracker)
+    // instead of going through the tracker's correspondence.
+    bool external_identity = false;
+    int external_min_pixels = 50; // an id with fewer pixels in a frame is not an object there
 
     // Camera-motion compensation (thesis §7.2.2: "the coordinate systems are
     // adjusted by the camera movement"). The global shift between consecutive
@@ -177,7 +244,8 @@ class AttentionSystem
   /**
    * Apply a config file's `attention_system:` section (raw YAML, as kept by
    * ConfigLoader) to `config`. Keys: segment_fraction, segment_min,
-   * cluster_source (saliency | field), camera_compensation, camera_max_shift,
+   * cluster_source (saliency | field | external), external_masks (required
+   * for external), external_identity, external_min_pixels, camera_compensation, camera_max_shift,
    * min_cluster_size, segment_close, max_cluster_fraction, proto_objects,
    * proto_min_contrast, proto_tolerance, proto_window, and
    * object_files: { correspondence (position | thesis), feature_tolerance,
@@ -225,6 +293,24 @@ class AttentionSystem
   void record_annotation(const Annotation& annotation);
 
   const std::vector<Focus>& scanpath() const { return scanpath_; }
+
+  /**
+   * Shadow behaviors (robustness experiments, docs/H1_ROBUSTNESS.md): extra
+   * behaviors that select a focus on the same object files, every frame, each
+   * keeping its own scanpath. They are passive observers — the primary
+   * behavior alone drives processors, history and value channels — so one
+   * pass of the (expensive) first stage scores many inhibition settings on
+   * identical object files. Valid only for behaviors that read the store and
+   * do not depend on `last_selected_frame` (the IOR family, not Exploration).
+   */
+  void add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior);
+  struct ShadowRun
+  {
+    std::string tag;
+    std::unique_ptr<Behavior> behavior;
+    std::vector<Focus> scanpath;
+  };
+  const std::vector<ShadowRun>& shadow_runs() const { return shadows_; }
   const std::vector<ObjectFile>& active_files() const { return object_store_.active_files(); }
   const ObjectFileStore& object_store() const { return object_store_; }
   const pipeline::AttentionPipeline& pipeline() const { return pipeline_; }
@@ -247,12 +333,20 @@ class AttentionSystem
   const Config& config() const { return config_; }
   // Per-stage time of the most recent second stage (zero in Feature mode).
   const StageTimingNs& second_stage_timing() const { return stage2_timing_; }
+  // What the run cost so far, split into detector and controller (H2 controls).
+  const RunCost& cost() const { return cost_; }
 
   // Segment a fused saliency (priority) map into candidate object clusters —
   // what the second stage does every frame, against the current pipeline
   // frame; the two-argument form takes the frame explicitly (public for tests).
   std::vector<Cluster> segment(const cv::Mat& saliency) const;
   std::vector<Cluster> segment(const cv::Mat& saliency, const cv::Mat& image) const;
+
+  // Config::ClusterSource::External: one cluster per object id of the label
+  // image `<external_masks>/<frame_stem>.png` (none if the file is absent), on
+  // the saliency map's grid. Mean saliency, feature means and colour are taken
+  // under each id's mask, as for a saliency segment; Cluster::identity is the id.
+  std::vector<Cluster> external_clusters(const cv::Mat& saliency, const std::string& frame_stem);
 
   // Config::ClusterSource::Field: relax the field on this frame's map and
   // return its activity clusters (stateful: the field's activity persists).
@@ -283,6 +377,13 @@ class AttentionSystem
   // Run the configured processors for this frame, honoring the cadence:
   // gated on the focus ROI, or over the whole frame (FullFrame baseline).
   void run_processors();
+  // One processor firing on `box` of `image` (the whole-frame object file when
+  // focus is null): runs, stamps the ROI, records.
+  void fire_processors(const ObjectFile& object, const cv::Mat& image, const cv::Rect& box);
+  // Controller != Attention: the detector-only loop (no saliency pipeline).
+  void process_stream_baseline(pipeline::FrameSource& source, const FocusCallback& on_frame);
+  std::vector<cv::Rect> mog2_rois(const cv::Mat& image);
+  std::vector<cv::Rect> window_rois(const cv::Mat& image);
 
   // Reset the second-stage state only (object files, behavior, scanpath).
   void reset_stage2();
@@ -299,10 +400,14 @@ class AttentionSystem
   cv::Mat field_activity_;                              //   its state across frames
 
   std::vector<Focus> scanpath_;
+  std::vector<ShadowRun> shadows_;
   Focus current_focus_;
   bool has_focus_ = false;
   int frame_index_ = 0;
 
+  RunCost cost_;
+  cv::Ptr<cv::BackgroundSubtractorMOG2> mog2_;
+  std::mt19937 window_rng_;
   std::vector<Annotation> annotations_;
   std::map<std::string, ProcessorStats> processor_stats_;
   int last_processed_label_ = -1;  // PerDwell: the focus label last processed

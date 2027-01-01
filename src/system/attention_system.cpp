@@ -4,6 +4,7 @@
 #include "attention/selection/neural_field_selection.h"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -27,18 +28,28 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
     return;
   }
   reject_unknown_keys(node,
-                      {"cluster_source", "camera_compensation", "camera_max_shift", "segment_fraction", "segment_min",
-                       "min_cluster_size", "segment_close", "max_cluster_fraction", "proto_objects",
-                       "proto_min_contrast", "proto_tolerance", "proto_window", "object_files"},
+                      {"cluster_source", "external_masks", "external_identity", "external_min_pixels",
+                       "camera_compensation", "camera_max_shift", "segment_fraction", "segment_min", "min_cluster_size",
+                       "segment_close", "max_cluster_fraction", "proto_objects", "proto_min_contrast",
+                       "proto_tolerance", "proto_window", "object_files"},
                       "attention_system");
   if (node["cluster_source"])
   {
     const std::string source = node["cluster_source"].as<std::string>();
-    if (source != "saliency" && source != "field")
+    if (source != "saliency" && source != "field" && source != "external")
     {
-      throw std::runtime_error("attention_system.cluster_source: '" + source + "' (known: saliency, field)");
+      throw std::runtime_error("attention_system.cluster_source: '" + source + "' (known: saliency, field, external)");
     }
-    cfg.cluster_source = source == "field" ? Config::ClusterSource::Field : Config::ClusterSource::Saliency;
+    cfg.cluster_source = source == "field"      ? Config::ClusterSource::Field
+                         : source == "external" ? Config::ClusterSource::External
+                                                : Config::ClusterSource::Saliency;
+  }
+  read_param(node, "external_masks", cfg.external_masks);
+  read_param(node, "external_identity", cfg.external_identity);
+  read_param(node, "external_min_pixels", cfg.external_min_pixels);
+  if (cfg.cluster_source == Config::ClusterSource::External && cfg.external_masks.empty())
+  {
+    throw std::runtime_error("attention_system.cluster_source: external needs external_masks: <directory>");
   }
   read_param(node, "camera_compensation", cfg.camera_compensation);
   read_param(node, "camera_max_shift", cfg.camera_max_shift);
@@ -99,18 +110,45 @@ fusion::PriorityConfig priority_for(const pipeline::PipelineConfig& pipeline)
   priority.fixed_scale = fusion::keeps_feature_scale(pipeline.fusion);
   return priority;
 }
+
+ObjectFileStore::Config store_config(const AttentionSystem::Config& config)
+{
+  ObjectFileStore::Config store = config.object_store;
+  store.identity_from_clusters =
+      config.cluster_source == AttentionSystem::Config::ClusterSource::External && config.external_identity;
+  return store;
+}
 } // namespace
 
 AttentionSystem::AttentionSystem(const Config& config)
   : config_(config),
     pipeline_(config.pipeline),
-    object_store_(config.object_store),
-    behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params)),
+    object_store_(store_config(config)),
+    behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params, config.random_seed)),
     history_(priority_for(config.pipeline))
 {
   for (const auto& name : config_.processors)
   {
     processors_.push_back(create_processor(name));
+  }
+  if (config_.process_stride < 1)
+  {
+    throw std::runtime_error("process_stride must be >= 1");
+  }
+  if (config_.controller == Controller::None && config_.processor_cadence != ProcessorCadence::FullFrame)
+  {
+    throw std::runtime_error("controller 'none' is the detector-only baseline: use --process-cadence full-frame");
+  }
+  if (config_.controller != Controller::Attention && config_.processor_cadence == ProcessorCadence::FullFrame &&
+      config_.controller != Controller::None)
+  {
+    throw std::runtime_error("--process-cadence full-frame only combines with controller 'attention' or 'none'");
+  }
+  window_rng_.seed(config_.random_seed);
+  if (config_.cluster_source == Config::ClusterSource::External &&
+      !std::filesystem::is_directory(config_.external_masks))
+  {
+    throw std::runtime_error("attention_system.external_masks: '" + config_.external_masks + "' is not a directory");
   }
   if (config_.cluster_source == Config::ClusterSource::Field)
   {
@@ -340,6 +378,67 @@ std::vector<Cluster> AttentionSystem::field_clusters(const cv::Mat& saliency)
   return clusters;
 }
 
+std::vector<Cluster> AttentionSystem::external_clusters(const cv::Mat& saliency, const std::string& frame_stem)
+{
+  std::vector<Cluster> clusters;
+  if (saliency.empty() || frame_stem.empty())
+  {
+    return clusters;
+  }
+  const std::filesystem::path path = std::filesystem::path(config_.external_masks) / (frame_stem + ".png");
+  if (!std::filesystem::exists(path))
+  {
+    return clusters; // no label image for this frame: no objects
+  }
+  cv::Mat ids = cv::imread(path.string(), cv::IMREAD_UNCHANGED);
+  if (ids.empty() || ids.type() != CV_8UC1)
+  {
+    throw std::runtime_error("external mask " + path.string() +
+                             " must be an 8-bit single-channel label image (palette PNGs read as colour)");
+  }
+  if (ids.size() != saliency.size())
+  {
+    cv::resize(ids, ids, saliency.size(), 0, 0, cv::INTER_NEAREST); // ids must not blend
+  }
+  const cv::Mat& image = pipeline_.get_frame().image;
+  const bool have_image = !image.empty() && image.size() == saliency.size();
+  std::vector<int> pixels(256, 0);
+  for (int y = 0; y < ids.rows; ++y)
+  {
+    const uchar* row = ids.ptr<uchar>(y);
+    for (int x = 0; x < ids.cols; ++x)
+    {
+      ++pixels[row[x]];
+    }
+  }
+  const std::vector<std::string> names = feature_names();
+  for (int id = 1; id < 256; ++id)
+  {
+    if (pixels[id] == 0 || pixels[id] < config_.external_min_pixels)
+    {
+      continue;
+    }
+    const cv::Mat region = (ids == id);
+    const cv::Moments m = cv::moments(region, true);
+    Cluster cluster;
+    cluster.identity = id;
+    cluster.size = pixels[id];
+    cluster.bbox = cv::boundingRect(region);
+    cluster.centroid_exact = cv::Point2f(static_cast<float>(m.m10 / m.m00), static_cast<float>(m.m01 / m.m00));
+    cluster.centroid =
+        cv::Point(static_cast<int>(cluster.centroid_exact.x + 0.5f), static_cast<int>(cluster.centroid_exact.y + 0.5f));
+    cluster.mean_saliency = static_cast<float>(cv::mean(saliency, region)[0]);
+    if (have_image)
+    {
+      cluster.appearance = mean_colour(image, region);
+    }
+    cluster.features = feature_means(region);
+    cluster.feature_names = names; // as the other two sources: object_files.features_by_name needs them
+    clusters.push_back(cluster);
+  }
+  return clusters;
+}
+
 std::vector<Cluster> AttentionSystem::segment(const cv::Mat& saliency) const
 {
   return segment(saliency, pipeline_.get_frame().image);
@@ -478,8 +577,18 @@ void AttentionSystem::process_second_stage()
   stage2_timing_.camera_ns = ns_since(t_stage);
   t_stage = SteadyClock::now();
   const cv::Mat priority = history_.apply(pipeline_.get_saliency_map().map, object_store_.active_files());
-  std::vector<Cluster> clusters =
-      config_.cluster_source == Config::ClusterSource::Field ? field_clusters(priority) : segment(priority);
+  std::vector<Cluster> clusters;
+  switch (config_.cluster_source)
+  {
+  case Config::ClusterSource::Field:
+    clusters = field_clusters(priority);
+    break;
+  case Config::ClusterSource::External:
+    clusters = external_clusters(priority, std::filesystem::path(pipeline_.get_frame().source_path).stem().string());
+    break;
+  default:
+    clusters = segment(priority);
+  }
   stage2_timing_.clusters_ns = ns_since(t_stage);
   t_stage = SteadyClock::now();
   object_store_.update(clusters, frame_index_);
@@ -500,6 +609,19 @@ void AttentionSystem::process_second_stage()
     // M17 facilitation: being selected accrues value on the object file
     // (rewards from a task arrive via ObjectFileStore::add_value).
     object_store_.add_value(focus->label, config_.pipeline.priority.object_value_per_selection);
+  }
+  for (auto& shadow : shadows_)
+  {
+    if (const ObjectFile* sf = shadow.behavior->select_focus(object_store_, frame_index_))
+    {
+      Focus entry;
+      entry.frame = frame_index_;
+      entry.label = sf->label;
+      entry.location = sf->centroid;
+      entry.bbox = sf->bbox;
+      entry.saliency = sf->saliency;
+      shadow.scanpath.push_back(entry);
+    }
   }
   history_.decay_and_record(has_focus_ ? current_focus_.location : cv::Point(), priority.size(), has_focus_);
   stage2_timing_.behavior_ns = ns_since(t_stage);
@@ -549,6 +671,10 @@ void AttentionSystem::compensate_camera()
       last_camera_shift_ = in_image;
       object_store_.displace(in_image);
       behavior_->displace(in_image);
+      for (auto& shadow : shadows_)
+      {
+        shadow.behavior->displace(in_image);
+      }
       history_.displace(in_image);
       if (!field_activity_.empty())
       {
@@ -567,6 +693,17 @@ void AttentionSystem::compensate_camera()
   previous_gray_ = small;
 }
 
+void AttentionSystem::fire_processors(const ObjectFile& object, const cv::Mat& image, const cv::Rect& box)
+{
+  const cv::Mat roi = box.area() > 0 ? image(box) : cv::Mat();
+  for (const auto& processor : processors_)
+  {
+    Annotation annotation = run_processor(*processor, object, roi, box.tl(), frame_index_);
+    annotation.roi = box; // the ROI sizes of one arm parameterise the random-window control of another
+    record_annotation(annotation);
+  }
+}
+
 void AttentionSystem::run_processors()
 {
   if (processors_.empty())
@@ -580,18 +717,20 @@ void AttentionSystem::run_processors()
     return;
   }
 
-  // The FullFrame baseline: every processor over the entire frame, every
-  // frame — what recognition costs without attention gating (H2's comparison
-  // arm; annotations carry object_label -1).
+  // The FullFrame baseline: every processor over the entire frame — what
+  // recognition costs without attention gating (H2's comparison arm;
+  // annotations carry object_label -1). process_stride thins it to every k-th
+  // frame: the temporal-subsampling control.
   if (config_.processor_cadence == ProcessorCadence::FullFrame)
   {
+    if (frame_index_ % config_.process_stride != 0)
+    {
+      return;
+    }
     ObjectFile whole_frame;
     whole_frame.label = -1;
     whole_frame.bbox = cv::Rect(0, 0, image.cols, image.rows);
-    for (const auto& processor : processors_)
-    {
-      record_annotation(run_processor(*processor, whole_frame, image, cv::Point(0, 0), frame_index_));
-    }
+    fire_processors(whole_frame, image, whole_frame.bbox);
     return;
   }
 
@@ -628,11 +767,139 @@ void AttentionSystem::run_processors()
   box += cv::Point(-mx, -my);
   box += cv::Size(2 * mx, 2 * my);
   box &= cv::Rect(0, 0, image.cols, image.rows);
-  const cv::Mat roi = box.area() > 0 ? image(box) : cv::Mat();
+  fire_processors(*focus, image, box);
+}
 
-  for (const auto& processor : processors_)
+std::vector<cv::Rect> AttentionSystem::mog2_rois(const cv::Mat& image)
+{
+  // The standard fixed-camera gate: background model -> foreground mask ->
+  // open (speckle) / close (fragments of one body) -> connected components.
+  // Works at a reduced width, as deployments do, because MOG2 on full-size
+  // frames would otherwise dominate the cost it is meant to save.
+  if (mog2_.empty())
   {
-    record_annotation(run_processor(*processor, *focus, roi, box.tl(), frame_index_));
+    mog2_ = cv::createBackgroundSubtractorMOG2(500, 16.0, true);
+  }
+  const double scale = std::min(1.0, static_cast<double>(config_.mog2_width) / image.cols);
+  cv::Mat small;
+  if (scale < 1.0)
+  {
+    cv::resize(image, small, cv::Size(), scale, scale, cv::INTER_AREA);
+  }
+  else
+  {
+    small = image;
+  }
+  cv::Mat fg;
+  mog2_->apply(small, fg);
+  cv::threshold(fg, fg, 200, 255, cv::THRESH_BINARY); // 127 marks shadow: not foreground
+  cv::morphologyEx(fg, fg, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3)));
+  cv::morphologyEx(fg, fg, cv::MORPH_CLOSE, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7)));
+
+  // The same min-size policy as the attention arm (min_cluster_size native px).
+  const int min_area = std::max(4, static_cast<int>(config_.min_cluster_size * scale * scale));
+  cv::Mat labels, stats, centroids;
+  const int n = cv::connectedComponentsWithStats(fg, labels, stats, centroids, 8, CV_32S);
+  std::vector<std::pair<int, cv::Rect>> components;
+  for (int i = 1; i < n; ++i)
+  {
+    const int area = stats.at<int>(i, cv::CC_STAT_AREA);
+    if (area < min_area)
+    {
+      continue;
+    }
+    const cv::Rect small_box(stats.at<int>(i, cv::CC_STAT_LEFT), stats.at<int>(i, cv::CC_STAT_TOP),
+                             stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT));
+    components.emplace_back(area, small_box);
+  }
+  std::stable_sort(components.begin(), components.end(),
+                   [](const auto& a, const auto& b) { return a.first > b.first; });
+  if (static_cast<int>(components.size()) > config_.mog2_max_rois)
+  {
+    components.resize(config_.mog2_max_rois);
+  }
+  std::vector<cv::Rect> rois;
+  for (const auto& component : components)
+  {
+    cv::Rect box(static_cast<int>(component.second.x / scale), static_cast<int>(component.second.y / scale),
+                 static_cast<int>(component.second.width / scale), static_cast<int>(component.second.height / scale));
+    const int mx = static_cast<int>(box.width * config_.roi_margin); // same margin policy as the attention arm
+    const int my = static_cast<int>(box.height * config_.roi_margin);
+    box += cv::Point(-mx, -my);
+    box += cv::Size(2 * mx, 2 * my);
+    box &= cv::Rect(0, 0, image.cols, image.rows);
+    if (box.area() > 0)
+    {
+      rois.push_back(box);
+    }
+  }
+  return rois;
+}
+
+std::vector<cv::Rect> AttentionSystem::window_rois(const cv::Mat& image)
+{
+  std::vector<cv::Rect> rois;
+  for (const auto& w : config_.window_schedule)
+  {
+    if (w.frame != frame_index_)
+    {
+      continue;
+    }
+    const int width = std::min(w.width, image.cols);
+    const int height = std::min(w.height, image.rows);
+    std::uniform_int_distribution<int> px(0, image.cols - width);
+    std::uniform_int_distribution<int> py(0, image.rows - height);
+    const int x = px(window_rng_); // sequenced: argument evaluation order is unspecified
+    const int y = py(window_rng_);
+    rois.emplace_back(x, y, width, height);
+  }
+  return rois;
+}
+
+void AttentionSystem::process_stream_baseline(pipeline::FrameSource& source, const FocusCallback& on_frame)
+{
+  using Clock = std::chrono::steady_clock;
+  mog2_.release();
+  window_rng_.seed(config_.random_seed);
+  core::Frame frame;
+  while (source.next(frame))
+  {
+    const cv::Mat& image = frame.image;
+    ++cost_.frames;
+    cost_.frame_pixels += static_cast<long long>(image.total());
+    std::vector<cv::Rect> rois;
+    const auto t0 = Clock::now();
+    switch (config_.controller)
+    {
+    case Controller::None:
+      if (frame_index_ % config_.process_stride == 0)
+      {
+        rois.emplace_back(0, 0, image.cols, image.rows);
+      }
+      break;
+    case Controller::Mog2:
+      rois = mog2_rois(image);
+      break;
+    case Controller::RandomWindow:
+      rois = window_rois(image);
+      break;
+    case Controller::Attention:
+      break;
+    }
+    cost_.controller_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+
+    ObjectFile none;
+    none.label = -1;
+    for (const auto& box : rois)
+    {
+      none.bbox = box;
+      fire_processors(none, image, box);
+    }
+    if (on_frame)
+    {
+      on_frame(*this);
+    }
+    ++frame_index_;
   }
 }
 
@@ -657,17 +924,31 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
   stats.calls += 1;
   stats.pixels += annotation.pixels;
   stats.ms += annotation.ms;
+  cost_.detector_calls += 1;
+  cost_.detector_pixels += annotation.pixels;
+  cost_.detector_ms += annotation.ms;
+}
+
+void AttentionSystem::add_shadow_behavior(const std::string& tag, std::unique_ptr<Behavior> behavior)
+{
+  shadows_.push_back({tag, std::move(behavior), {}});
 }
 
 void AttentionSystem::reset_stage2()
 {
   object_store_.reset();
   behavior_->reset();
+  for (auto& shadow : shadows_)
+  {
+    shadow.behavior->reset();
+    shadow.scanpath.clear();
+  }
   scanpath_.clear();
   has_focus_ = false;
   frame_index_ = 0;
   annotations_.clear();
   processor_stats_.clear();
+  cost_ = RunCost{};
   last_processed_label_ = -1;
   frames_since_processed_ = 0;
   history_.reset();
@@ -690,22 +971,63 @@ void AttentionSystem::process_frame(const cv::Mat& image, const std::string& sou
   ++frame_index_;
 }
 
+namespace
+{
+// Times the gap between a frame being handed over and the pipeline callback:
+// that gap is stage 1 (features -> fusion -> saliency), which the decode time
+// of the source itself must not be charged to.
+class TimedSource : public pipeline::FrameSource
+{
+ public:
+  explicit TimedSource(pipeline::FrameSource& inner) : inner_(inner) {}
+  bool next(core::Frame& frame) override
+  {
+    const bool ok = inner_.next(frame);
+    returned_ = std::chrono::steady_clock::now();
+    return ok;
+  }
+  std::chrono::steady_clock::time_point returned() const { return returned_; }
+
+ private:
+  pipeline::FrameSource& inner_;
+  std::chrono::steady_clock::time_point returned_;
+};
+} // namespace
+
 void AttentionSystem::process_stream(pipeline::FrameSource& source, const FocusCallback& on_frame)
 {
   // pipeline_.process_stream resets the pipeline RunState itself; reset only
   // the second-stage state here.
   reset_stage2();
 
-  pipeline_.process_stream(source,
-                           [&](pipeline::AttentionPipeline& /*p*/)
-                           {
-                             process_second_stage();
-                             if (on_frame)
-                             {
-                               on_frame(*this);
-                             }
-                             ++frame_index_;
-                           });
+  if (config_.controller != Controller::Attention)
+  {
+    process_stream_baseline(source, on_frame);
+    return;
+  }
+
+  using Clock = std::chrono::steady_clock;
+  TimedSource timed(source);
+  pipeline_.process_stream(
+      timed,
+      [&](pipeline::AttentionPipeline& /*p*/)
+      {
+        const auto t_stage1_done = Clock::now();
+        const double detector_before = cost_.detector_ms;
+        process_second_stage();
+        const auto t_stage2_done = Clock::now();
+        const double stage1 = std::chrono::duration<double, std::milli>(t_stage1_done - timed.returned()).count();
+        const double stage2 = std::chrono::duration<double, std::milli>(t_stage2_done - t_stage1_done).count();
+        // The processors run inside the second stage but are the detector's cost, not the controller's.
+        cost_.controller_ms += stage1 + std::max(0.0, stage2 - (cost_.detector_ms - detector_before));
+        ++cost_.frames;
+        cost_.frame_pixels += static_cast<long long>(pipeline_.get_frame().image.total());
+        if (on_frame)
+        {
+          on_frame(*this);
+        }
+        ++frame_index_;
+      });
 }
 
 } // namespace system

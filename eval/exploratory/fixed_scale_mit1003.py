@@ -6,9 +6,9 @@ two saliency maps (an affine rescale of one map would give 1.0), the number of
 fixations each emits, and NSS of each map against the fixation points
 (*_fixPts.jpg).
 
-usage (repository root, after building; data/MIT1003 present):
-    eval/.venv/bin/python eval/exploratory/fixed_scale_mit1003.py out_dir [N=150] [seed=0]
+Run it from the repository root after building, with data/MIT1003 present.
 """
+import argparse
 import json
 import os
 import subprocess
@@ -23,9 +23,12 @@ from scipy.stats import rankdata
 sys.path.insert(0, "eval")
 from attention_eval.metrics import nss  # noqa: E402
 
-out = Path(sys.argv[1])
-n = int(sys.argv[2]) if len(sys.argv) > 2 else 150
-seed = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("out_dir", type=Path, help="where the maps and the per-image results go")
+parser.add_argument("n", type=int, nargs="?", default=150, help="number of stimuli in the seeded sample (default: 150)")
+parser.add_argument("seed", type=int, nargs="?", default=0, help="seed of the sample (default: 0)")
+args = parser.parse_args()
+out, n, seed = args.out_dir, args.n, args.seed
 A, B = "modern", os.environ.get("FS_PROFILE", "modern_fixed_scale")
 root = Path("data/MIT1003")
 names = sorted(p.stem for p in (root / "ALLSTIMULI").glob("*.jpeg"))

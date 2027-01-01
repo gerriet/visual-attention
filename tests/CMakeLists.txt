@@ -13,7 +13,7 @@ if(NOT Catch2_FOUND)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
-add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp)
+add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp test_h2_controls.cpp)
 target_link_libraries(characterization_tests PRIVATE attention_core Catch2::Catch2WithMain)
 target_compile_definitions(characterization_tests PRIVATE
     ATTENTION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -70,6 +70,12 @@ foreach(mode attend live)
         PASS_REGULAR_EXPRESSION "selection: random' cannot take effect"
         FAIL_REGULAR_EXPRESSION "Attend complete|Live complete")
 endforeach()
+# An external object source without a mask directory fails loudly, naming the key.
+add_test(NAME external_source_needs_masks
+    COMMAND attention --attend ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --frames 1
+            --config ${CMAKE_SOURCE_DIR}/tests/configs/external_without_masks.yaml --output ${CMAKE_BINARY_DIR}/external_bad
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(external_source_needs_masks PROPERTIES PASS_REGULAR_EXPRESSION "external_masks")
 foreach(mode batch sequence attend live)
     add_test(NAME unknown_flag_rejected_${mode}
         COMMAND attention --${mode} ${CMAKE_SOURCE_DIR}/data/test_images/motion_seq --no-such-flag)
@@ -136,10 +142,11 @@ set_tests_properties(normalization_peaks PROPERTIES
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     # Python entry points answer --help too (CLI contract, CLAUDE.md).
-    foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py
+    foreach(script tools/fetch_models.py eval/gated_recognition.py eval/plot_gated_recognition.py eval/plot_h2_controls.py
             eval/priority_search.py eval/coco_search.py eval/plot_priority_search.py
             eval/vlm_frontend.py eval/plot_vlm_frontend.py eval/vlm_video.py eval/vlm_video_davis.py
-            eval/coverage_table.py eval/dynamic_ior.py eval/check_scanpath.py
+            eval/h7_baselines.py eval/coverage_table.py eval/dynamic_ior.py eval/dynamic_ior_robustness.py
+            eval/check_scanpath.py
             eval/compare_scanpath_json.py tools/compare_replication.py)
     # (eval/replication.py imports numpy: its --help runs under the eval venv, below)
         get_filename_component(script_name ${script} NAME_WE)
@@ -230,6 +237,15 @@ if(Python3_Interpreter_FOUND)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(vlm_video_smoke PROPERTIES
             FAIL_REGULAR_EXPRESSION "check failed;Traceback;Error")
+        # H7 baselines, smoke: a tiny scene per colour condition through every
+        # model-free arm; plumbing only (oracle delivers all, frames none,
+        # colour-keyed collapses on same-colour scenes).
+        add_test(NAME h7_baselines_smoke
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/h7_baselines.py
+                    --binary $<TARGET_FILE:attention> --check --out ${CMAKE_BINARY_DIR}/h7_baselines_smoke
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(h7_baselines_smoke PROPERTIES
+            FAIL_REGULAR_EXPRESSION "check failed;Traceback;Error")
         # H1 study harness, smoke: one generated scene of one regime through every
         # arm (incl. the motion-compensated spatial baseline and persistent identity)
         add_test(NAME dynamic_ior_smoke
@@ -239,10 +255,24 @@ if(Python3_Interpreter_FOUND)
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(dynamic_ior_smoke PROPERTIES
             PASS_REGULAR_EXPRESSION "summary:" FAIL_REGULAR_EXPRESSION "Traceback")
+        # Recognition-scheduler pilot, smoke: one short synthetic scene through the real
+        # tracker, replayed under a few policies (docs/RECOGNITION_SCHEDULER_PILOT.md)
+        add_test(NAME help_recognition_scheduler
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/recognition_scheduler.py --help)
+        set_tests_properties(help_recognition_scheduler PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        add_test(NAME recognition_scheduler_smoke
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/recognition_scheduler.py
+                    --binary $<TARGET_FILE:attention> --check
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(recognition_scheduler_smoke PROPERTIES
+            PASS_REGULAR_EXPRESSION "check passed" FAIL_REGULAR_EXPRESSION "Traceback")
         # M11 scanpaths vs human: --help (imports numpy, hence the venv) + the
         # synthetic stack check (ceiling and map-driven readout clear the
         # floors; MultiMatch/ScanMatch/readout/ceiling exercised end to end,
         # no dataset/scipy/binary). Gated on the exit code like vlm above.
+        add_test(NAME help_plot_h1_robustness
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/plot_h1_robustness.py --help)
+        set_tests_properties(help_plot_h1_robustness PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         add_test(NAME help_scanpath_vs_human
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/scanpath_vs_human.py --help)
         set_tests_properties(help_scanpath_vs_human PROPERTIES PASS_REGULAR_EXPRESSION "usage")
@@ -280,6 +310,22 @@ if(Python3_Interpreter_FOUND)
             add_test(NAME help_${script}
                 COMMAND ${EVAL_PYTHON}
                         ${CMAKE_SOURCE_DIR}/docs/review-2026-12/appendix/scripts/${script}.py --help)
+            set_tests_properties(help_${script} PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        endforeach()
+        # The H9 oracle harness (docs/H9_ORACLE.md): --help only; a run needs DAVIS.
+        add_test(NAME help_h9_oracle
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/h9_oracle.py --help)
+        set_tests_properties(help_h9_oracle PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        # The exploratory scripts behind docs/FIXED_SCALE_FUSION.md: --help only.
+        # They import numpy, PIL, scipy or matplotlib and one of them finds the
+        # eval package relative to the repository root, hence the venv and the
+        # working directory. The runs need the built binary and, for four of
+        # them, data that is not in the repository.
+        foreach(script fixed_scale_mit1003 fixed_scale_noise_table fixed_scale_quiet_periods
+                quiet_real_prepare quiet_real_run quiet_real_report)
+            add_test(NAME help_${script}
+                COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/exploratory/${script}.py --help
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
             set_tests_properties(help_${script} PROPERTIES PASS_REGULAR_EXPRESSION "usage")
         endforeach()
         add_test(NAME help_replication

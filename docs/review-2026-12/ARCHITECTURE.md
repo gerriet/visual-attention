@@ -236,13 +236,13 @@ Each step can be merged alone with the test suite and goldens green.
 | 3 | One shared `roi_for(object, margin, frame)` used by `--attend`, the live path and exported crop boxes | S | none |
 | 4 | Name-keyed feature signatures and an explicit "unknown" instead of distance 0 on mismatch. An opt-in key for the first half exists (`object_files.features_by_name`) | S–M | medium: treat as a bug fix, verify the thesis goldens |
 | 5 | `FrameContext` with a clock; rate-based decays that equal today's constants at dt = 1 | M | low; assert equivalence |
-| 6 | `ObjectProposal` and `ObjectSource`; wrap the existing producers, keep masks; add an `ExternalMaskSource` that reads a mask directory (the first slice of M21, testable with the synthetic generator's ground truth; a first version, `cluster_source: external`, is on the branch `exp/h9-oracle`) | M | low (code motion) |
+| 6 | `ObjectProposal` and `ObjectSource`; wrap the existing producers, keep masks; add an `ExternalMaskSource` that reads a mask directory (the first slice of M21, testable with the synthetic generator's ground truth; a first version exists as `attention_system.cluster_source: external`) | M | low (code motion) |
 | 7 | Additive `ObjectFile` v2 fields; writers emit them only when non-empty | M | none |
 | 8 | Result mailbox with merge-aware and inactive-aware addressing; inline executor as default | M | none |
 | 9 | `Processor::estimate`, measured cost per processor, `requests.jsonl` | M | none; no decision changes yet |
 | 10 | Scheduler: first a `PerDwellScheduler` that reproduces today's cadence against a golden, then an opt-in value scheduler with a budget | M | none |
 | 11 | Recognition feeding the dense map: a per-object gain channel, default weight 0 | S–M | none |
-| 12 | A controller simulator (hidden classes, recognisers with cost and accuracy versus resolution, an enforced budget, value versus spend). Build this before making any claim about the controller. A first version, an offline replay over real traces, is on the branch `exp/recognition-scheduler` (`docs/RECOGNITION_SCHEDULER_PILOT.md`) | M–L | none |
+| 12 | A controller simulator (hidden classes, recognisers with cost and accuracy versus resolution, an enforced budget, value versus spend). Build this before making any claim about the controller. A first version, an offline replay over real traces, is `eval/recognition_scheduler.py` (`docs/RECOGNITION_SCHEDULER_PILOT.md`) | M–L | none |
 | 13 | Remote worker boundary and asynchronous executor, with a mock worker first so CI exercises the full loop | M | none |
 | 14 | Runtime `TaskPrior`; online weight learning from a recognised object's signature | M | none |
 | 15 | Housekeeping in parallel: a logger sink instead of `std::cout`, double-precision timings, `std::call_once` for registration, skip peak selection when the second stage owns it, split the library and `main.cpp` | S each | none |

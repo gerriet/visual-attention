@@ -7,10 +7,9 @@ track (`configs/thesis/*`, `tests/golden/*`) changed.*
 
 *Added to `main` on 2026-12-27 as the record behind the H1 row of
 [STATUS.md](STATUS.md). Where the wording proposed in this document and that
-table differ, STATUS.md is the current statement. The harness and the `--shadow` option described here are on the branch
-`exp/h1-robustness`, which is not part of `main` and was unpublished at the time of
-writing, so the commands under "Reproduce" need that branch; the files under
-`results/` are not in the repository. The text was written by the AI agent
+table differ, STATUS.md is the current statement. The harness and the `--shadow` option described here were written on the branch
+`exp/h1-robustness` and came into the repository with it afterwards, so the commands under
+"Reproduce" run as given; the files under `results/` are not in the repository. The text was written by the AI agent
 that ran the experiment during the December 2026 audit ("I" is that agent).
 Apart from this note and two clauses under "Limits" about how that session
 was organised, it is unchanged.*

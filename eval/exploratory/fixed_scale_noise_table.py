@@ -4,19 +4,24 @@ Three 320x240 frames (flat grey; +-1 grey level of noise; the noise frame with
 one saturated disk) through single-image mode (selection peaks) and through
 --attend (a stream of length one: focus selections), for each profile pair.
 
-usage (repository root, after building):
-    eval/.venv/bin/python eval/exploratory/fixed_scale_noise_table.py [out_dir] [profile ...]
+Run it from the repository root after building.
 """
+import argparse
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-out = Path(sys.argv[1] if len(sys.argv) > 1 else "results/fixed_scale/noise")
-profiles = sys.argv[2:] or ["modern", "modern_fixed_scale", "attend", "attend_fixed_scale"]
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("out_dir", type=Path, nargs="?", default=Path("results/fixed_scale/noise"),
+                    help="where the frames and the result files go (default: %(default)s)")
+parser.add_argument("profiles", metavar="profile", nargs="*",
+                    help="names under configs/, without .yaml (default: modern modern_fixed_scale attend attend_fixed_scale)")
+args = parser.parse_args()
+out = args.out_dir
+profiles = args.profiles or ["modern", "modern_fixed_scale", "attend", "attend_fixed_scale"]
 out.mkdir(parents=True, exist_ok=True)
 
 rng = np.random.default_rng(0)

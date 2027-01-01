@@ -176,11 +176,72 @@ struct AttendOptions
   std::vector<std::string> processors;   // recognition processors on attended ROIs (M13)
   std::string process_cadence = "dwell"; // dwell | frame | full-frame
   float roi_margin = -1.0f;              // <0 = keep the config default
-  int max_frames = 0;                    // 0 = whole stream
-  bool save_frames = true;               // per-frame objects.png (off for sweeps)
-  std::string right_dir;                 // stereo: the right images of the pair sequence
-  std::string emit_trace;                // per-frame trace directory (attention-trace/v1)
+  std::string controller = "attention";  // attention | none | mog2 | random-window (H2 controls)
+  int process_stride = 1;                // full-frame detector on every k-th frame
+  unsigned seed = 0;                     // random behavior / random-window generator
+  std::string window_schedule;           // CSV frame,w,h for --controller random-window
+  int mog2_max_rois = 8;
+  int max_frames = 0;               // 0 = whole stream
+  bool save_frames = true;          // per-frame objects.png (off for sweeps)
+  std::string right_dir;            // stereo: the right images of the pair sequence
+  std::string emit_trace;           // per-frame trace directory (attention-trace/v1)
+  std::vector<std::string> shadows; // --shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]
+  std::string shadow_dir;           // --shadow-dir: one scanpath JSON per shadow behavior
 };
+
+// Parse "tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]" and attach it as a
+// shadow behavior (several inhibition settings scored on one first-stage pass).
+void add_shadow(attention::system::AttentionSystem& sys, const std::string& spec,
+                const attention::system::IorBehavior::Params& defaults)
+{
+  const auto eq = spec.find('=');
+  if (eq == std::string::npos || eq == 0)
+  {
+    throw std::runtime_error("--shadow expects tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C], got '" + spec +
+                             "'");
+  }
+  const std::string tag = spec.substr(0, eq);
+  std::stringstream rest(spec.substr(eq + 1));
+  std::string part;
+  std::getline(rest, part, ',');
+  const std::string behavior = part;
+  attention::system::IorBehavior::Params params = defaults;
+  while (std::getline(rest, part, ','))
+  {
+    const auto kv = part.find('=');
+    if (kv == std::string::npos)
+    {
+      throw std::runtime_error("--shadow: bad option '" + part + "' in '" + spec + "'");
+    }
+    const std::string key = part.substr(0, kv);
+    const float value = std::stof(part.substr(kv + 1));
+    if (key == "radius")
+    {
+      params.ior_radius = value;
+    }
+    else if (key == "strength")
+    {
+      params.ior_strength = value;
+    }
+    else if (key == "decay")
+    {
+      params.ior_decay = value;
+    }
+    else if (key == "cap")
+    {
+      params.object_cap = value;
+    }
+    else
+    {
+      throw std::runtime_error("--shadow: unknown option '" + key + "' (radius, strength, decay, cap)");
+    }
+  }
+  if (behavior == "exploration" || behavior == "identification")
+  {
+    throw std::runtime_error("--shadow supports the IOR family only (greedy, spatial-ior, spatial-ior-mc, object-ior)");
+  }
+  sys.add_shadow_behavior(tag, attention::system::create_behavior(behavior, params));
+}
 
 attention::system::AttentionSystem::ProcessorCadence parse_cadence(const std::string& name)
 {
@@ -211,9 +272,60 @@ void require_selection_takes_effect(const attention::pipeline::PipelineConfig& p
   {
     throw std::runtime_error(mode +
                              ": 'selection: random' cannot take effect here, the focus is chosen by the behavior "
-                             "from object files and the pipeline's peaks are not used. Use a config without it "
-                             "(see configs/control_random_roi.yaml for what it does today).");
+                             "from object files and the pipeline's peaks are not used. Use a config without it. "
+                             "The random controls of this mode are --behavior random (a random object file) and "
+                             "--controller random-window (see configs/control_random_roi.yaml).");
   }
+}
+
+// frame,width,height per line: the ROI schedule the random-window control replays.
+std::vector<attention::system::AttentionSystem::ScheduledWindow> read_window_schedule(const std::string& path)
+{
+  std::ifstream in(path);
+  if (!in)
+  {
+    throw std::runtime_error("--window-schedule: cannot read " + path);
+  }
+  std::vector<attention::system::AttentionSystem::ScheduledWindow> schedule;
+  std::string line;
+  while (std::getline(in, line))
+  {
+    if (line.empty() || line[0] == '#')
+    {
+      continue;
+    }
+    attention::system::AttentionSystem::ScheduledWindow w;
+    char c1 = 0, c2 = 0;
+    std::istringstream row(line);
+    if (!(row >> w.frame >> c1 >> w.width >> c2 >> w.height) || c1 != ',' || c2 != ',')
+    {
+      throw std::runtime_error("--window-schedule: expected 'frame,width,height', got '" + line + "'");
+    }
+    schedule.push_back(w);
+  }
+  return schedule;
+}
+
+attention::system::AttentionSystem::Controller parse_controller(const std::string& name)
+{
+  using Controller = attention::system::AttentionSystem::Controller;
+  if (name == "attention")
+  {
+    return Controller::Attention;
+  }
+  if (name == "none")
+  {
+    return Controller::None;
+  }
+  if (name == "mog2")
+  {
+    return Controller::Mog2;
+  }
+  if (name == "random-window")
+  {
+    return Controller::RandomWindow;
+  }
+  throw std::runtime_error("Unknown --controller '" + name + "' (expected: attention, none, mog2, random-window)");
 }
 
 // Run the AttentionSystem (second stage + behavior) over a temporal sequence
@@ -255,7 +367,23 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   {
     cfg.roi_margin = opt.roi_margin;
   }
+  cfg.controller = parse_controller(opt.controller);
+  cfg.process_stride = opt.process_stride;
+  cfg.random_seed = opt.seed;
+  cfg.mog2_max_rois = opt.mog2_max_rois;
+  if (cfg.controller == attention::system::AttentionSystem::Controller::RandomWindow)
+  {
+    if (opt.window_schedule.empty())
+    {
+      throw std::runtime_error("--controller random-window needs --window-schedule <csv>");
+    }
+    cfg.window_schedule = read_window_schedule(opt.window_schedule);
+  }
   attention::system::AttentionSystem sys(cfg);
+  for (const auto& spec : opt.shadows)
+  {
+    add_shadow(sys, spec, cfg.ior_params);
+  }
 
   std::unique_ptr<attention::pipeline::FrameSource> source;
   if (!opt.right_dir.empty())
@@ -342,6 +470,14 @@ void process_attend(const std::string& path, attention::pipeline::PipelineConfig
   {
     attention::io::ScanpathWriter::write(sys, opt.emit_scanpath);
     std::cout << "✓ Saved scanpath: " << opt.emit_scanpath << std::endl;
+  }
+  if (!opt.shadow_dir.empty())
+  {
+    for (const auto& shadow : sys.shadow_runs())
+    {
+      attention::io::ScanpathWriter::write_shadow(sys, shadow,
+                                                  (fs::path(opt.shadow_dir) / (shadow.tag + ".json")).string());
+    }
   }
 }
 
@@ -632,7 +768,8 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  " << program_name << " --sequence <dir|video> [--output dir] [--config yaml]" << std::endl;
   out << "  " << program_name
       << " --attend <dir|video> [--output dir] [--emit-scanpath path] [--config yaml] [--behavior name] "
-         "[--ior-radius px] [--motion-prediction] [--appearance-matching] [--processors a,b] "
+         "[--ior-radius px] [--shadow tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]]... [--shadow-dir dir] "
+         "[--motion-prediction] [--appearance-matching] [--processors a,b] "
          "[--process-cadence dwell|frame|full-frame] [--frames N] [--no-save-frames]"
       << std::endl;
   out << "  " << program_name << " --live <camera|video|dir> [--config configs/live.yaml] [--processors a,b]"
@@ -657,6 +794,9 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "  --sequence <path>    Process a directory or video as a temporal stream (onset/motion)" << std::endl;
   out << "  --attend <path>      Run the full attention system (object files + behavior) over a stream" << std::endl;
   out << "  --emit-scanpath <p>  Write the scanpath JSON (with --attend)" << std::endl;
+  out << "  --shadow <spec>      (--attend, repeatable) extra IOR behavior on the same object files: " << std::endl;
+  out << "                       tag=behavior[,radius=R][,strength=S][,decay=D][,cap=C]; scanpaths go to --shadow-dir"
+      << std::endl;
   out << "  --right <dir>        Right images of a stereo sequence (with --attend on a directory):" << std::endl;
   out << "                       the depth feature then runs on every frame" << std::endl;
   out << "  --emit-trace <dir>   Per-frame trace (attention-trace/v1): feature maps, saliency," << std::endl;
@@ -669,6 +809,15 @@ void print_usage(const char* program_name, std::ostream& out = std::cerr)
   out << "                       window, default), frame (every focused frame), full-frame (ungated" << std::endl;
   out << "                       whole-frame baseline for the gated-recognition comparison)" << std::endl;
   out << "  --roi-margin <f>     Expand the focus bbox per side before recognition (default: 0.25)" << std::endl;
+  out << "  --controller <c>     Where recognition runs under --attend (H2 controls): attention (default), none"
+      << std::endl;
+  out << "                       (detector only: needs --process-cadence full-frame), mog2 (background" << std::endl;
+  out << "                       subtraction gate), random-window (needs --window-schedule frame,w,h CSV)" << std::endl;
+  out << "  --process-stride <k> Full-frame detector on every k-th frame only (temporal-subsampling control)"
+      << std::endl;
+  out << "  --seed <n>           Seed of --behavior random and of the random-window controller" << std::endl;
+  out << "  --mog2-max-rois <n>  Largest foreground components kept per frame by --controller mog2 (default 8)"
+      << std::endl;
   out << "  --no-save-frames     Skip per-frame objects.png in --attend (faster sweeps)" << std::endl;
   out << "  --process-size <N>   Max side of the downscaled processing frame for --live (default: 480)" << std::endl;
   out << "  --frames <N>         Stop after N frames (--attend, or --live headless with --no-display)" << std::endl;
@@ -870,6 +1019,14 @@ int main(int argc, char** argv)
         {
           opt.ior_decay = std::stof(argv[++i]);
         }
+        else if (arg == "--shadow" && i + 1 < argc)
+        {
+          opt.shadows.push_back(argv[++i]);
+        }
+        else if (arg == "--shadow-dir" && i + 1 < argc)
+        {
+          opt.shadow_dir = argv[++i];
+        }
         else if (arg == "--motion-prediction")
         {
           opt.motion_prediction = true;
@@ -889,6 +1046,26 @@ int main(int argc, char** argv)
         else if (arg == "--roi-margin" && i + 1 < argc)
         {
           opt.roi_margin = std::stof(argv[++i]);
+        }
+        else if (arg == "--controller" && i + 1 < argc)
+        {
+          opt.controller = argv[++i];
+        }
+        else if (arg == "--process-stride" && i + 1 < argc)
+        {
+          opt.process_stride = std::stoi(argv[++i]);
+        }
+        else if (arg == "--seed" && i + 1 < argc)
+        {
+          opt.seed = static_cast<unsigned>(std::stoul(argv[++i]));
+        }
+        else if (arg == "--window-schedule" && i + 1 < argc)
+        {
+          opt.window_schedule = argv[++i];
+        }
+        else if (arg == "--mog2-max-rois" && i + 1 < argc)
+        {
+          opt.mog2_max_rois = std::stoi(argv[++i]);
         }
         else if (arg == "--frames" && i + 1 < argc)
         {

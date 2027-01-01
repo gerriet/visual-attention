@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <stdexcept>
 
 namespace attention
 {
@@ -196,10 +198,10 @@ FeatureMatch match_features(bool by_name, const ObjectFile& file, const ObjectFi
 
 ObjectFileStore::ObjectFileStore(const Config& config) : config_(config) {}
 
-ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame)
+ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame, int label)
 {
   ObjectFile file;
-  file.label = next_label_++;
+  file.label = label > 0 ? label : next_label_++;
   file.centroid = cluster.centroid;
   file.bbox = cluster.bbox;
   file.size = cluster.size;
@@ -591,8 +593,60 @@ int ObjectFileStore::thesis_inactive(const Cluster& cluster) const
   return best;
 }
 
+void ObjectFileStore::update_by_identity(const std::vector<Cluster>& clusters, int frame)
+{
+  std::map<int, const Cluster*> by_identity;
+  for (const auto& cluster : clusters)
+  {
+    if (cluster.identity <= 0 || !by_identity.emplace(cluster.identity, &cluster).second)
+    {
+      throw std::invalid_argument("identity_from_clusters: every cluster needs a unique identity > 0");
+    }
+  }
+  std::vector<ObjectFile> next_active;
+  for (auto& file : active_)
+  {
+    const auto it = by_identity.find(file.label);
+    if (it != by_identity.end())
+    {
+      update_file(file, *it->second, frame);
+      next_active.push_back(file);
+      by_identity.erase(it);
+    }
+    else
+    {
+      file.active = false;
+      inactive_.push_back(file);
+    }
+  }
+  for (const auto& entry : by_identity) // objects with no active file: revive or create
+  {
+    const auto old =
+        std::find_if(inactive_.begin(), inactive_.end(), [&](const ObjectFile& f) { return f.label == entry.first; });
+    if (old != inactive_.end())
+    {
+      ObjectFile revived = *old;
+      inactive_.erase(old);
+      update_file(revived, *entry.second, frame);
+      next_active.push_back(revived);
+    }
+    else
+    {
+      next_active.push_back(make_file(*entry.second, frame, entry.first));
+    }
+  }
+  std::sort(next_active.begin(), next_active.end(),
+            [](const ObjectFile& a, const ObjectFile& b) { return a.label < b.label; });
+  active_ = std::move(next_active);
+}
+
 void ObjectFileStore::update(const std::vector<Cluster>& clusters, int frame)
 {
+  if (config_.identity_from_clusters)
+  {
+    update_by_identity(clusters, frame);
+    return;
+  }
   if (config_.rule == Rule::Thesis)
   {
     update_thesis(clusters, frame);

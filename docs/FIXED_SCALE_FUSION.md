@@ -357,10 +357,9 @@ not regenerated.
         --config configs/$p.yaml --out out/dyn_$p; done
     eval/.venv/bin/python eval/exploratory/fixed_scale_mit1003.py out/mit 150 0   # needs data/MIT1003
 
-Real footage. The three `quiet_real_*.py` scripts are on the branch
-`exp/fixed-scale-real`, which is not part of `main`. The archives are not in
-the repository; `quiet_real_prepare.py` names the files it expects under
-`data/CAVIAR`, `data/CDnet` and `data/Terravic`:
+Real footage. The archives are not in the repository;
+`quiet_real_prepare.py` names the files it expects under `data/CAVIAR`,
+`data/CDnet` and `data/Terravic`:
 
     eval/.venv/bin/python eval/exploratory/quiet_real_prepare.py --data data --out data/quiet_real
     eval/.venv/bin/python eval/exploratory/quiet_real_run.py --clips data/quiet_real \

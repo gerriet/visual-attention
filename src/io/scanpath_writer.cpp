@@ -47,6 +47,34 @@ std::string format_float(float value)
 }
 } // namespace
 
+void ScanpathWriter::write_shadow(const system::AttentionSystem& sys, const system::AttentionSystem::ShadowRun& shadow,
+                                  const std::string& json_path)
+{
+  fs::path json_file(json_path);
+  if (json_file.has_parent_path())
+  {
+    fs::create_directories(json_file.parent_path());
+  }
+  std::ofstream out(json_path);
+  if (!out)
+  {
+    throw std::runtime_error("ScanpathWriter: failed to open for writing: " + json_path);
+  }
+  out << "{\n  \"schema\": \"attention-scanpath/v1\",\n  \"generator\": {\"name\": \"attention-framework\", "
+      << "\"behavior\": \"" << escape_json(shadow.behavior->name()) << "\", \"shadow\": \"" << escape_json(shadow.tag)
+      << "\"},\n  \"frames\": " << sys.frame_index() << ",\n  \"scanpath\": [\n";
+  const auto& scanpath = shadow.scanpath;
+  for (size_t i = 0; i < scanpath.size(); ++i)
+  {
+    const auto& f = scanpath[i];
+    out << "    {\"frame\": " << f.frame << ", \"label\": " << f.label << ", \"x\": " << f.location.x
+        << ", \"y\": " << f.location.y << ", \"saliency\": " << format_float(f.saliency) << ", \"bbox\": [" << f.bbox.x
+        << ", " << f.bbox.y << ", " << f.bbox.width << ", " << f.bbox.height << "]}"
+        << (i + 1 < scanpath.size() ? "," : "") << "\n";
+  }
+  out << "  ]\n}\n";
+}
+
 void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string& json_path)
 {
   fs::path json_file(json_path);
@@ -127,7 +155,12 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
       out << "    {\"frame\": " << a.frame << ", \"object\": " << a.object_label << ", \"processor\": \""
           << escape_json(a.processor) << "\", \"class\": \"" << escape_json(a.class_label)
           << "\", \"confidence\": " << format_float(a.confidence) << ", \"pixels\": " << a.pixels
-          << ", \"ms\": " << format_float(static_cast<float>(a.ms)) << ", \"detections\": [";
+          << ", \"ms\": " << format_float(static_cast<float>(a.ms));
+      if (a.roi.area() > 0)
+      {
+        out << ", \"roi\": [" << a.roi.x << ", " << a.roi.y << ", " << a.roi.width << ", " << a.roi.height << "]";
+      }
+      out << ", \"detections\": [";
       for (size_t d = 0; d < a.detections.size(); ++d)
       {
         const auto& det = a.detections[d];
@@ -145,7 +178,7 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
     out << "  ]";
   }
   const auto& stats = sys.processor_stats();
-  if (!stats.empty())
+  if (!stats.empty() || !sys.config().processors.empty())
   {
     out << ",\n  \"processing\": {\"processors\": [";
     bool first = true;
@@ -156,7 +189,29 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
           << ", \"ms\": " << format_float(static_cast<float>(entry.second.ms)) << "}";
       first = false;
     }
-    out << "]}";
+    // Honest cost accounting (H2 controls): detector vs everything else the arm needs.
+    const auto& cost = sys.cost();
+    const char* controller = "attention";
+    switch (sys.config().controller)
+    {
+    case system::AttentionSystem::Controller::None:
+      controller = "none";
+      break;
+    case system::AttentionSystem::Controller::Mog2:
+      controller = "mog2";
+      break;
+    case system::AttentionSystem::Controller::RandomWindow:
+      controller = "random-window";
+      break;
+    case system::AttentionSystem::Controller::Attention:
+      break;
+    }
+    out << "], \"controller\": \"" << controller << "\", \"frames\": " << cost.frames
+        << ", \"frame_pixels\": " << cost.frame_pixels << ", \"detector_calls\": " << cost.detector_calls
+        << ", \"detector_pixels\": " << cost.detector_pixels
+        << ", \"detector_ms\": " << format_float(static_cast<float>(cost.detector_ms))
+        << ", \"controller_ms\": " << format_float(static_cast<float>(cost.controller_ms))
+        << ", \"total_ms\": " << format_float(static_cast<float>(cost.total_ms())) << "}";
   }
   out << "\n}\n";
 

@@ -3,6 +3,7 @@
 #include "attention/system/object_file.h"
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -122,6 +123,10 @@ class IorBehavior : public Behavior
     float ior_radius = 60.0f;  // Spatial: Gaussian radius of a location tag (px)
     float ior_strength = 1.0f; // inhibition deposited on the selected focus
     float ior_decay = 0.8f;    // per-frame decay (thesis §8.3: ~20%/frame)
+    // Object mode: ceiling on one object's accumulated inhibition. Spatial tags
+    // sum without bound; this asymmetry is probed in docs/H1_ROBUSTNESS.md. 1.0 = the
+    // behavior as published; only the --shadow experiments vary it.
+    float object_cap = 1.0f;
   };
 
   IorBehavior(Mode mode, std::string name) : IorBehavior(mode, std::move(name), Params{}) {}
@@ -196,15 +201,45 @@ class Identification : public Behavior
 };
 
 /**
+ * RandomChoice: the H2 control behavior. Same saliency front-end and the same
+ * segmentation/object files as every other behavior, but the focus is drawn
+ * uniformly at random among the active object files and held for dwell_frames
+ * (as Exploration does). Isolates "which blob" (saliency/exploration ranking)
+ * from "blob-shaped ROI" (the segmentation). The generator is seeded at
+ * construction and re-seeded by reset(), so a run is reproducible per seed.
+ */
+class RandomChoice : public Behavior
+{
+ public:
+  struct Params
+  {
+    int dwell_frames = 3;
+    unsigned seed = 0;
+  };
+
+  explicit RandomChoice(const Params& params) : params_(params), rng_(params.seed) {}
+
+  std::string name() const override { return "random"; }
+  const ObjectFile* select_focus(ObjectFileStore& store, int frame) override;
+  void reset() override;
+
+ private:
+  Params params_;
+  std::mt19937 rng_;
+  int current_focus_label_ = -1;
+  int dwell_count_ = 0;
+};
+
+/**
  * Create a behavior by name. Available: "exploration" (thesis default), the
  * dynamic-IOR ablation "greedy" / "spatial-ior" / "object-ior", and
- * "identification" (M13 curiosity). The IOR params apply to the ablation
+ * "identification" (M13 curiosity), and "random" (the H2 control; seeded). The IOR params apply to the ablation
  * behaviors, the identification params to Identification; others ignore them.
  * Throws for unknown names.
  */
 std::unique_ptr<Behavior> create_behavior(
     const std::string& name, const IorBehavior::Params& ior_params = IorBehavior::Params{},
-    const Identification::Params& identification_params = Identification::Params{});
+    const Identification::Params& identification_params = Identification::Params{}, unsigned random_seed = 0);
 
 } // namespace system
 } // namespace attention

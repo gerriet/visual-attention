@@ -7,7 +7,9 @@ two weeks, L is more.
 taken and their results are in the normal documentation
 ([README.md](README.md) lists where). The direction is chosen: the allocation
 result first, the video-language result later
-([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Nothing below has been started.
+([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Of the steps below, one part of
+step 1 is done: the code of the review's experiments is in the repository
+([README.md](README.md), "Where the experiment code is").
 
 ## What the review changes about the picture
 
@@ -45,6 +47,16 @@ Four things, each from more than one source.
 
 No research; it removes the ways a result can be wrong without anyone noticing.
 
+It is being done as three pull requests, in this order because the second
+changes the files the experiment code touches and the third needs the seed the
+second records:
+
+1. The experiment code in the repository. Done.
+2. The configuration decides, and every output says what ran: the first two
+   points below.
+3. Guard rails for experiments: the seed registry, the tests that cannot fail,
+   and the four rules.
+
 - **Runs that describe themselves.** Every output carries the git revision, a
   hash of the resolved configuration, the seed and the command line. Behaviour,
   processors, cadence and inhibition parameters move from the command line into
@@ -67,10 +79,6 @@ No research; it removes the ways a result can be wrong without anyone noticing.
   4. the controller's cost on the same axis as the saving it buys (H2).
   And one for synthetic scenes: identity must not be readable from appearance
   (H7).
-- Bring the experiment code to `main`. The harnesses behind five write-ups, and
-  the scripts of the real-footage check, live on `exp/*` branches
-  ([README.md](README.md), "Branches"); two of them change the second stage
-  and conflict with what has been merged since.
 
 ## Step 2: the identity core (M)
 
@@ -86,8 +94,8 @@ is cheap to have.
   tracker moved the file to another object.
 - A version on the object file, stamped on each recognition request and result.
 
-Measure with the replay harness (`eval/recognition_scheduler.py` on the branch
-`exp/recognition-scheduler`), with real events in place of inferred ones:
+Measure with the replay harness (`eval/recognition_scheduler.py`), with real
+events in place of inferred ones:
 wrong-belief rate and knowledge at 0.5 to 2 calls per frame, against the vote
 counter.
 
@@ -98,8 +106,8 @@ the object source, the share of fixations that miss every annotated object falls
 from 0.43–0.61 to 0.01–0.02, and every measure on real video improves by
 several frames. It also sets the expectation for H1 itself: a quarter of a
 frame at best. The reason to build an object source is everything else. The
-plumbing exists in the branch `exp/h9-oracle` (`cluster_source: external`,
-label images read from a directory).
+plumbing exists (`attention_system.cluster_source: external`, label images
+read from a directory).
 
 Whatever the source, the order is the same:
 

@@ -37,6 +37,7 @@ effect.
 | Object files can compare feature means by name (opt-in) | `docs/FIXES_2026-12.md`, under ARCH-5 |
 | The direction: the allocation result first, the video-language result later | [`docs/V3_ROADMAP.md`](../V3_ROADMAP.md) |
 | Binaries that abort at launch on macOS with Homebrew's OpenCV | Build section of the top-level README |
+| The code of the review's experiments is in the repository | ["Where the experiment code is"](#where-the-experiment-code-is), below |
 
 All experiments of the review are exploratory: one session, analysis choices
 made along the way, seed blocks that are now spent. None has been repeated as a
@@ -113,22 +114,20 @@ In one line: make runs describe themselves, replace the vote counter by a
 belief, give the second stage real objects, and only then build the scheduler
 and measure the claim the project is about, with the controller on the bill.
 
-## Branches
+## Where the experiment code is
 
-The code of the experiments is not on `main`. It is on six local branches,
-unpublished when this was written, and the "Reproduce" commands of the
-write-ups need them.
+In the repository. Each experiment was written on a branch of its own, and the
+six branches were merged afterwards, so the "Reproduce" commands of the
+write-ups run as given. Everything they add to the binary is opt-in.
 
-| Branch | What it holds | Trial merge into `main` (`98e0802`, 2026-12-29) |
+| Written on | What it brought | Write-up |
 |---|---|---|
-| `exp/h1-robustness` | `--shadow` (several inhibition variants scored in one pass), `eval/dynamic_ior_robustness.py`, oracles, late-arrival scenes | Code merges; only the write-up collides with its edited copy on `main` |
-| `exp/h2-controls` | `--controller`, `--process-stride`, `--behavior random`, MOT15 loader and scorer, cost split by controller and detector | Conflicts in `src/main.cpp`, `src/system/attention_system.cpp`, its header and `tests/CMakeLists.txt` |
-| `exp/h7-baselines` | `eval/h7_baselines.py`, `--colours` in the scene generator | Code merges; only the write-up collides |
-| `exp/h9-oracle` | `cluster_source: external`: ground-truth masks and identities as an object source | Conflicts in `src/system/attention_system.cpp`, `tests/CMakeLists.txt` and `tests/test_system.cpp` |
-| `exp/recognition-scheduler` | `eval/recognition_scheduler.py`: replay of recognition policies and belief models over real traces | Merges |
-| `exp/fixed-scale-real` | The three `quiet_real_*.py` scripts of the real-footage check | Merges |
-
-In each case the write-up on `main` is the current text.
+| `exp/h1-robustness` | `--shadow` (several inhibition variants scored in one pass), `eval/dynamic_ior_robustness.py`, oracles, late-arrival scenes | `docs/H1_ROBUSTNESS.md` |
+| `exp/h2-controls` | `--controller`, `--process-stride`, `--behavior random`, MOT15 loader and scorer, cost split by controller and detector | `docs/H2_CONTROLS_REDONE.md` |
+| `exp/h7-baselines` | `eval/h7_baselines.py`, `--colours` in the scene generator | `docs/H7_BASELINES.md` |
+| `exp/h9-oracle` | `cluster_source: external`: masks and identities read from disk as an object source | `docs/H9_ORACLE.md` |
+| `exp/recognition-scheduler` | `eval/recognition_scheduler.py`: replay of recognition policies and belief models over real traces | `docs/RECOGNITION_SCHEDULER_PILOT.md` |
+| `exp/fixed-scale-real` | The three `quiet_real_*.py` scripts of the real-footage check | `docs/FIXED_SCALE_FUSION.md` |
 
 The scripts for the H4 checks and for the noise-frame table are in
 [appendix/scripts/](appendix/scripts/).

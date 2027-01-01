@@ -50,6 +50,7 @@ struct Annotation
   // before analyzing (e.g. hog-person upscaling small ROIs) sets it to the
   // pixel count it actually scanned, and run_processor() keeps that value.
   int frame = -1;       // frame index the processor ran on
+  cv::Rect roi;         // image region handed to the processor (set by the caller; empty if unknown)
   long long pixels = 0; // pixels the processor actually analyzed
   double ms = 0.0;      // wall-clock of the process() call
 };

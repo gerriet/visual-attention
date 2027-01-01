@@ -97,6 +97,8 @@ def make_scene(scene_dir, seed, args):
            "--tags", "--tag-size", str(args.tag_size), "--late", str(args.late)]
     if args.occlude:
         cmd.append("--occlude")
+    if getattr(args, "colours", 0):  # H7 baselines: scenes with few distinct colours
+        cmd += ["--colours", str(args.colours)]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return dynamic_ior.load_json(os.path.join(scene_dir, "gt.json"))
 
@@ -274,21 +276,27 @@ def describe(arm, views, n_frames):
     return text
 
 
-def make_questions(gt, seed):
+def make_questions(gt, seed, mode="colour"):
     """Per object: its code among three distractors (other objects' codes
-    first — the plausible confusions — then random codes)."""
+    first — the plausible confusions — then random codes).
+
+    mode "presence" (H7 baselines: scenes where colour does not name an
+    object) draws the distractors only from codes that are in no object, so
+    the question needs no colour key and is answered by whichever crop showed
+    that object's code: "which of these codes is written on a disk?"."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     from make_dynamic_scene import TAG_DIGITS, TAG_LETTERS
     rng = random.Random(seed)
     tags = [o["tag"] for o in gt["objects"]]
     questions = []
     for obj in gt["objects"]:
-        distractors = [t for t in tags if t != obj["tag"]]
+        distractors = [t for t in tags if t != obj["tag"]] if mode == "colour" else []
         rng.shuffle(distractors)
         distractors = distractors[:3]
         while len(distractors) < 3:
             code = rng.choice(TAG_LETTERS) + rng.choice(TAG_DIGITS)
-            if code != obj["tag"] and code not in distractors:
+            taken = tags if mode == "presence" else [obj["tag"]]
+            if code not in taken and code not in distractors:
                 distractors.append(code)
         choices = distractors + [obj["tag"]]
         rng.shuffle(choices)

@@ -160,7 +160,7 @@ tracks; round-robin over tracks; recency; salience order (today's
    for the inhibition question, several frames for everything else.
 2. **`ExternalMaskSource`** (S–M): read proposals from a directory. Any
    segmenter can then be tried offline with no change to the loop. A first
-   version exists in the branch `exp/h9-oracle` (`cluster_source: external`).
+   version exists (`attention_system.cluster_source: external`).
    For fixed cameras, background-subtraction blobs are the cheapest real
    source: in the H2 controls they gave a detector usable person regions where
    saliency segments did not.
