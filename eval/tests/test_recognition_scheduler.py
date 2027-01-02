@@ -322,6 +322,17 @@ class TestProfileWithEvents(unittest.TestCase):
         own = "attention_system:\n  belief:\n    model: posterior\n    hazard: 0.05\n"
         self.assertEqual(self.derived(own), own)
 
+    def test_the_key_takes_the_layout_of_the_block_it_joins(self):
+        text = self.derived("attention_system:  # the second stage\n    persistent_identity: true\n"
+                            "output:\n  belief: not a key of the second stage\n")
+        self.assertEqual(text, "attention_system:  # the second stage\n    belief:\n        model: posterior\n"
+                               "    persistent_identity: true\noutput:\n  belief: not a key of the second stage\n")
+
+    def test_a_block_on_one_line_is_refused_and_not_doubled(self):
+        with self.assertRaises(ValueError) as stopped:
+            self.derived("attention_system: {persistent_identity: true}\n")
+        self.assertIn("not a plain block", str(stopped.exception))
+
     def test_no_profile_is_the_key_alone(self):
         with tempfile.TemporaryDirectory() as folder:
             with open(rs.profile_with_events(None, folder)) as handle:

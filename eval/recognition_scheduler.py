@@ -190,13 +190,23 @@ def profile_with_events(config, workdir):
     if config:
         with open(os.path.join(REPO, config)) as handle:
             text = handle.read()
-    if not re.search(r"^ +belief:", text, re.M):
-        block = "  belief:\n    model: posterior\n"
-        if re.search(r"^attention_system:[ \t]*$", text, re.M):
-            text = re.sub(r"^attention_system:[ \t]*$", "attention_system:\n" + block.rstrip("\n"), text, count=1,
-                          flags=re.M)
-        else:
-            text += "\nattention_system:\n" + block
+    lines = text.split("\n")
+    heads = [i for i, line in enumerate(lines) if line.startswith("attention_system:")]
+    if not heads:
+        text += "\nattention_system:\n  belief:\n    model: posterior\n"
+    else:
+        head = heads[0]
+        if len(heads) > 1 or not re.match(r"attention_system:[ \t]*(#.*)?$", lines[head]):
+            # A block written on one line ({...}) cannot take a key by text.
+            raise ValueError("%s: attention_system is not a plain block; add belief.model: posterior to the "
+                             "profile by hand" % config)
+        # The block's own lines: up to the next key at the left margin.
+        end = next((i for i in range(head + 1, len(lines)) if re.match(r"[^\s#]", lines[i])), len(lines))
+        keys = [line for line in lines[head + 1:end] if line.strip() and not line.lstrip().startswith("#")]
+        indent = re.match(r"[ \t]*", keys[0]).group(0) if keys else "  "
+        if not any(re.match(re.escape(indent) + r"belief:", line) for line in keys):
+            lines[head + 1:head + 1] = [indent + "belief:", indent + indent + "model: posterior"]
+            text = "\n".join(lines)
     path = os.path.join(workdir, "profile_with_events.yaml")
     with open(path, "w") as handle:
         handle.write(text)

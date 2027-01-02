@@ -726,4 +726,37 @@ TEST_CASE("the belief is a key of the profile", "[belief][provenance]")
                     ContainsSubstring("the prior must claim nothing"));
   CHECK_NOTHROW(apply("belief: {model: posterior, vocabulary: 1, null_prior: 0.5}\n"));
   CHECK_NOTHROW(apply("belief: {model: votes}\nidentification: {min_votes: 3}\n"));
+
+  // The same when the model was set by an earlier text on the configuration.
+  AttentionSystem::Config layered;
+  AttentionSystem::apply_config_yaml("belief: {model: posterior}\n", layered);
+  CHECK_THROWS_WITH(AttentionSystem::apply_config_yaml("identification: {confidence: 0.9}\n", layered),
+                    ContainsSubstring("identification.confidence"));
+  CHECK_NOTHROW(AttentionSystem::apply_config_yaml("identification: {dwell_frames: 4}\n", layered));
+}
+
+TEST_CASE("a shadow identification reads the belief the main behavior reads", "[belief][behavior]")
+{
+  // A file whose belief claims a label on one confident result: settled by the
+  // posterior, not by the vote counter (two votes needed).
+  const LabelBelief::Params params = pilot_params(4);
+  ObjectFile file;
+  file.belief.observe(params, "cat", 0.95);
+  REQUIRE(file.belief.claimed(params) == "cat");
+  file.labels.add_inspection();
+  file.labels.add_vote("cat", 0.95f);
+
+  const auto shadow_settled = [&](bool posterior)
+  {
+    AttentionSystem::Config config;
+    config.object_store.belief = params;
+    config.object_store.belief.enabled = posterior;
+    AttentionSystem system(config);
+    system.add_shadow_behavior("second", "identification", IorBehavior::Params{});
+    const auto* shadow = dynamic_cast<const Identification*>(system.shadow_runs().at(0).behavior.get());
+    REQUIRE(shadow != nullptr);
+    return shadow->is_settled(file);
+  };
+  CHECK(shadow_settled(true));
+  CHECK_FALSE(shadow_settled(false));
 }

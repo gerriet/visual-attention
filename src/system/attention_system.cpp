@@ -135,10 +135,15 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
           "attention_system.belief: the parameters have no effect with model: votes. Set "
           "model: posterior, or remove them");
     }
+  }
+  // Asked of the configuration as it stands, not of this text alone: the model
+  // may have been set by an earlier call on the same configuration.
+  if (cfg.object_store.belief.enabled)
+  {
     const YAML::Node identification = node["identification"];
     for (const char* key : {"confidence", "min_votes", "max_inspections"})
     {
-      if (posterior && identification && identification[key])
+      if (identification && identification[key])
       {
         throw std::runtime_error(std::string("attention_system.identification.") + key +
                                  ": has no effect with belief.model: posterior, where a file is settled by "
@@ -1226,7 +1231,12 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
 void AttentionSystem::add_shadow_behavior(const std::string& tag, const std::string& behavior,
                                           const IorBehavior::Params& ior_params)
 {
-  shadows_.push_back({tag, create_behavior(behavior, ior_params), {}, ior_params});
+  // A shadow runs on the same object files as the main behavior, so it reads
+  // the same belief. Its other identification parameters are the defaults, as
+  // before: a shadow has no keys of its own for them.
+  Identification::Params identification;
+  identification.belief = config_.object_store.belief;
+  shadows_.push_back({tag, create_behavior(behavior, ior_params, identification), {}, ior_params});
 }
 
 void AttentionSystem::reset_stage2()
