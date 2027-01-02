@@ -119,6 +119,11 @@ The vote counts are kept in both modes. Outputs gain `belief`, `version` and
 `events` only with the posterior (`docs/INTERCHANGE_FORMAT.md`, "Belief
 extensions").
 
+Keeping the belief costs no measurable time: `vtest.avi`, 300 frames,
+`configs/attend_identity.yaml` without a processor, 2.58 s with the key off
+and 2.57 s with it on (median of five interleaved runs), with the same
+scanpath.
+
 ## How often events happen (a first look, not a result)
 
 Counted on one development-seed scene of the pilot (`n6-slow`, seed 0, 120
