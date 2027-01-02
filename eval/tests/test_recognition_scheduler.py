@@ -4,9 +4,11 @@ geometry, the simulated recogniser, belief models, policies on toy cases, metric
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -14,9 +16,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import recognition_scheduler as rs
 
 
-def cand(label, sal=0.5, gid=0, cov=1.0, event=False):
+def cand(label, sal=0.5, gid=0, cov=1.0, event=False, kinds=()):
     return rs.Cand(label, sal, [0, 0, 10, 10], (0, 0, 10, 10), gid, cov, (gid,) if gid is not None else (),
-                   gid, event, 0)
+                   gid, event, 0, kinds=kinds)
 
 
 def toy(frames=30, files=((1, 0), (2, 1), (3, 2)), n_ids=3):
@@ -211,7 +213,7 @@ class TestSimulation(unittest.TestCase):
         # --budgets 0.5,1: the area under the curve is over the budgets that
         # ran, not over the default list (which stopped the summary).
         budgets, q0s = (0.5, 1.0), (0.9,)
-        key, res = rs.job(("t/s", tracks(), budgets, q0s, rs.HAZARD, "real"))
+        key, res = rs.job(("t/s", tracks(), budgets, q0s, rs.HAZARD, "real", None))
         summary = rs.summarize({"t": {"s": res}}, budgets, q0s)
         self.assertIn("round-robin|posterior+reset|0.9", summary["trackers"]["t"]["auc"])
         self.assertEqual(summary["trackers"]["t"]["n_scenes"], 1)
@@ -275,6 +277,91 @@ class TestEventSources(unittest.TestCase):
         self.assertAlmostEqual(facts["events_inferred"], 1 / 3)
         self.assertAlmostEqual(facts["events_inferred_only"], 1 / 3)
         self.assertAlmostEqual(facts["events_real_only"], 1 / 3)
+
+    def test_an_event_of_a_kind_the_harness_does_not_know_stops_it(self):
+        tr = tracks()
+        tr["events"]["1"] = [["teleport", 1]]
+        with self.assertRaises(ValueError) as stopped:
+            rs.prepare(tr, events="real")
+        self.assertIn("teleport", str(stopped.exception))
+
+    def test_a_real_event_relaxes_by_the_amount_of_its_kind(self):
+        # One file; on frame 5 the store reports events on it. The replay hands
+        # each to the belief with the amount of its kind, in the store's order.
+        def amounts(kinds, relaxation, events="real"):
+            cands = [[cand(1, gid=0, event=(f == 5), kinds=kinds if f == 5 else ())] for f in range(8)]
+            p = rs.Prepared(4, [0, 1, 2, 3], 8, cands, [[0]] * 8, {}, [], "kinds", events,
+                            rs.parse_relaxation(relaxation))
+            with mock.patch.object(rs.Posterior, "relax", autospec=True) as relax, \
+                    mock.patch.object(rs.Posterior, "reset", autospec=True) as reset:
+                rs.simulate(p, "round-robin", "posterior+reset", 1.0, 0.9)
+            return [call.args[1] for call in relax.call_args_list], reset.call_count
+
+        self.assertEqual(amounts(("revival",), None), ([0.8], 0))
+        self.assertEqual(amounts(("reidentification", "duplicate_fold"), None), ([0.15, 0.2], 0))
+        self.assertEqual(amounts(("size_jump",), "all=1,size_jump=0.25"), ([0.25], 0))
+        self.assertEqual(amounts((), None), ([], 0))
+        # The inferred signal has no kind: it resets, as in the pilot.
+        self.assertEqual(amounts(("revival",), None, events="inferred"), ([], 1))
+
+    def test_a_relaxation_is_the_mixture_with_the_prior(self):
+        belief = rs.Posterior(4)
+        belief.observe(0, 0.9, idx={0: 0, 1: 1, 2: 2, 3: 3})
+        belief.observe(0, 0.9, idx={0: 0, 1: 1, 2: 2, 3: 3})
+        before = belief.p.copy()
+        belief.relax(0.0)
+        np.testing.assert_allclose(belief.p, before)
+        belief.relax(0.25)
+        np.testing.assert_allclose(belief.p, 0.75 * before + 0.25 * belief.prior)
+        self.assertAlmostEqual(float(belief.p.sum()), 1.0)
+        belief.relax(1.0)
+        np.testing.assert_allclose(belief.p, belief.prior)
+
+    def test_relaxation_is_read_over_the_defaults(self):
+        self.assertEqual(rs.parse_relaxation(None), rs.EVENT_RELAXATION)
+        self.assertEqual(rs.parse_relaxation("all=1"), {kind: 1.0 for kind in rs.EVENT_KINDS})
+        mixed = rs.parse_relaxation("all=1,size_jump=0,position_jump=0.25")
+        self.assertEqual((mixed["revival"], mixed["size_jump"], mixed["position_jump"]), (1.0, 0.0, 0.25))
+        for bad in ("vanished=1", "revival=2", "revival", "revival=much"):
+            with self.assertRaises(ValueError, msg=bad):
+                rs.parse_relaxation(bad)
+
+    @unittest.skipUnless(os.environ.get("ATTENTION_BINARY"), "needs the built binary (ATTENTION_BINARY)")
+    def test_the_default_amounts_are_the_stores(self):
+        # The profile the harness derives, printed by the binary as it resolves it.
+        with tempfile.TemporaryDirectory() as scratch:
+            profile = rs.profile_with_events("configs/attend_identity.yaml", scratch)
+            printed = subprocess.run([os.environ["ATTENTION_BINARY"], "--attend", "/no/such/stream", "--config",
+                                      profile, "--print-config"], capture_output=True, text=True)
+        self.assertEqual(printed.returncode, 0, printed.stderr[-400:])
+        block = printed.stdout.split("    event_relaxation:\n", 1)[1]
+        amounts = {}
+        for line in block.split("\n"):
+            if not line.startswith("      "):
+                break
+            kind, value = line.strip().split(": ")
+            amounts[kind] = float(value)
+        self.assertEqual(amounts, rs.EVENT_RELAXATION)
+
+    def test_switches_are_counted_by_the_signal_that_saw_them(self):
+        # File 1 covers object 0, then object 1 from frame 2 (a switch, with a
+        # store event), then object 0 again from frame 4 (a switch nobody saw).
+        objects = [0, 0, 1, 1, 0]
+        kinds = [(), (), ("size_jump",), ("reidentification",), ()]
+        cands = [[rs.Cand(1, 0.5, [0, 0, 10, 10], (0, 0, 10, 10), g, 1.0, (g,), g, bool(k), 0, False, bool(k), k)]
+                 for g, k in zip(objects, kinds)]
+        n = rs.event_counts(rs.Prepared(2, [0, 1], 5, cands, [[g] for g in objects], {}, [], "sw"))
+        self.assertEqual((n["file_frames"], n["switches"]), (5, 2))
+        self.assertEqual((n["size_jump"], n["size_jump_switches"]), (1, 1))
+        self.assertEqual((n["reidentification"], n["reidentification_switches"]), (1, 0))
+        self.assertEqual((n["real"], n["real_switches"]), (2, 1))
+        self.assertEqual((n["quiet"], n["quiet_switches"]), (3, 1))
+        pooled = rs.pooled_events([n, n])
+        self.assertEqual(pooled["size_jump"]["share"], 1.0)
+        self.assertEqual(pooled["reidentification"]["share"], 0.0)
+        self.assertAlmostEqual(pooled["quiet"]["share"], 1 / 3)
+        self.assertEqual(pooled["real"]["of_switches"], 0.5)
+        self.assertIsNone(pooled["merge"]["share"])
 
     def test_a_reset_follows_the_chosen_signal(self):
         # The object under the file changes on frame 20. Only a reset on that

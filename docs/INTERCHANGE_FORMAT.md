@@ -280,6 +280,10 @@ In a trace, each `frame_NNNN/state.json`:
 - **`belief.none`** is the probability that the file is on no object, and
   **`belief.unseen`** the probability of all labels of the vocabulary that were
   not returned, together. `p`, `none` and `unseen` sum to 1.
+- **`events`**: what happened to a file's identity on the frame. `kind` is one
+  of `merge`, `revival`, `reidentification`, `duplicate_fold`, `size_jump`,
+  `position_jump` (docs/IDENTITY_CORE.md, "Tracking events"); `label` is the
+  file, `other` the second file of a merge or fold.
 - **`version`** counts the file's tracking events. A recognition request is
   made for one version of a file; each entry of `annotations` for an object
   file carries that `version` too.

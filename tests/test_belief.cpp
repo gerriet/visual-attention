@@ -34,6 +34,7 @@ LabelBelief::Params pilot_params(int vocabulary)
   LabelBelief::Params params; // the defaults are the pilot's: 0.1, 0.1, 0.02, 0.7
   params.enabled = true;
   params.vocabulary = vocabulary;
+  params.event_relaxation.fill(1.0); // the pilot's posterior+reset: every event forgets
   return params;
 }
 
@@ -245,7 +246,7 @@ TEST_CASE("a tracking event makes the file forget and gives it a new version", "
   {
     ObjectFileStore::Config config;
     config.belief = pilot_params(4);
-    config.belief.event_relaxation = event_relaxation;
+    config.belief.event_relaxation.fill(event_relaxation);
     ObjectFileStore store(config);
     store.update({cluster_at(50, 50)}, 0);
     const int label = store.active_files()[0].label;
@@ -434,6 +435,125 @@ TEST_CASE("identification re-learns a file the tracker moved to another object",
   CHECK(wrong >= 15);
 }
 
+TEST_CASE("a box that is no continuation of the last one is an event", "[belief][object-file]")
+{
+  using Kind = ObjectFileStore::Event::Kind;
+  const auto boxed = [](int x, int y, int side)
+  {
+    Cluster c = cluster_at(x, y);
+    c.bbox = cv::Rect(x - side / 2, y - side / 2, side, side);
+    c.size = side * side;
+    return c;
+  };
+  // A file on a 20 px box at (50, 50) that knows its object, then `next`.
+  // Every `next` here is within the correspondence gate: the file continues.
+  const auto after = [&](const Cluster& next, const ObjectFileStore::Config& config)
+  {
+    ObjectFileStore store(config);
+    store.update({boxed(50, 50, 20)}, 0);
+    const int label = store.active_files()[0].label;
+    store.record_result(label, "cat", 0.9f);
+    store.record_result(label, "cat", 0.9f);
+    store.update({next}, 1);
+    REQUIRE(store.active_files().size() == 1);
+    REQUIRE(store.active_files()[0].label == label);
+    REQUIRE(store.inactive_files().empty());
+    return store;
+  };
+  ObjectFileStore::Config config;
+  config.belief.enabled = true; // and the defaults: relaxation by the kind of event
+  config.belief.vocabulary = 4;
+  const LabelBelief::Params& params = config.belief;
+  // What the belief in "cat" is after an event that relaxes by `amount`.
+  const auto cat_after = [&](double amount)
+  {
+    LabelBelief alone;
+    alone.advance(params, 0);
+    alone.observe(params, "cat", 0.9f);
+    alone.observe(params, "cat", 0.9f);
+    alone.advance(params, 1);
+    alone.relax(params, amount);
+    return alone.probability(params, "cat");
+  };
+  const auto cat = [&](const ObjectFileStore& store)
+  { return store.active_files()[0].belief.probability(params, "cat"); };
+
+  SECTION("a box that moves and changes a little is the same object")
+  {
+    for (const Cluster& next : {boxed(52, 50, 20), boxed(50, 50, 28), boxed(50, 50, 15), boxed(78, 50, 20)})
+    {
+      const ObjectFileStore store = after(next, config);
+      CHECK(store.events().empty());
+      CHECK(store.active_files()[0].version == 0);
+      CHECK(cat(store) == Approx(cat_after(0.0)).margin(1e-12));
+    }
+  }
+  SECTION("the area more than doubles or halves: clusters united or split")
+  {
+    for (const Cluster& next : {boxed(50, 50, 29), boxed(50, 50, 14)})
+    {
+      const ObjectFileStore store = after(next, config);
+      REQUIRE(store.events().size() == 1);
+      CHECK(store.events()[0].kind == Kind::SizeJump);
+      CHECK(store.events()[0].label == store.active_files()[0].label);
+      CHECK(store.events()[0].frame == 1);
+      CHECK(store.active_files()[0].version == 1);
+      // Half of such events are a change of object: half is forgotten.
+      CHECK(params.relaxation(Kind::SizeJump) == 0.5);
+      CHECK(cat(store) == Approx(cat_after(0.5)).margin(1e-12));
+      CHECK(cat(store) < cat_after(0.0) - 0.1);
+    }
+  }
+  SECTION("the centre is more than one and a half box sides away")
+  {
+    const ObjectFileStore store = after(boxed(85, 50, 20), config);
+    REQUIRE(store.events().size() == 1);
+    CHECK(store.events()[0].kind == Kind::PositionJump);
+    CHECK(store.active_files()[0].version == 1);
+    CHECK(cat(store) == Approx(cat_after(0.9)).margin(1e-12));
+  }
+  SECTION("both: one event, and it is the size")
+  {
+    const ObjectFileStore store = after(boxed(85, 50, 29), config);
+    REQUIRE(store.events().size() == 1);
+    CHECK(store.events()[0].kind == Kind::SizeJump);
+    CHECK(store.active_files()[0].version == 1);
+  }
+  SECTION("a threshold of 0 turns its check off")
+  {
+    ObjectFileStore::Config off = config;
+    off.belief.size_jump = 0.0;
+    CHECK(after(boxed(50, 50, 29), off).events().empty());
+    REQUIRE(after(boxed(85, 50, 29), off).events().size() == 1); // the position still counts
+    CHECK(after(boxed(85, 50, 29), off).events()[0].kind == Kind::PositionJump);
+    off.belief.position_jump = 0.0;
+    CHECK(after(boxed(85, 50, 29), off).events().empty());
+  }
+  SECTION("the thresholds are the profile's")
+  {
+    ObjectFileStore::Config wide = config;
+    wide.belief.size_jump = 2.5;
+    wide.belief.position_jump = 2.0;
+    CHECK(after(boxed(50, 50, 29), wide).events().empty());
+    CHECK(after(boxed(85, 50, 20), wide).events().empty());
+    CHECK(after(boxed(50, 50, 32), wide).events().size() == 1);
+  }
+  SECTION("the thesis rule reports it too")
+  {
+    ObjectFileStore::Config thesis = config;
+    thesis.rule = ObjectFileStore::Rule::Thesis;
+    const ObjectFileStore store = after(boxed(50, 50, 29), thesis);
+    REQUIRE(store.events().size() == 1);
+    CHECK(store.events()[0].kind == Kind::SizeJump);
+  }
+  SECTION("without a belief nothing is reported and no version changes")
+  {
+    const ObjectFileStore store = after(boxed(85, 50, 29), ObjectFileStore::Config{});
+    CHECK(store.events().empty());
+    CHECK(store.active_files()[0].version == 0);
+  }
+}
+
 TEST_CASE("every way the tracker changes a file's identity is an event", "[belief][object-file]")
 {
   using Kind = ObjectFileStore::Event::Kind;
@@ -462,7 +582,7 @@ TEST_CASE("every way the tracker changes a file's identity is an event", "[belie
     store.update({whole}, 0);
     const int kept = store.active_files()[0].label;
     knows_cat(store, kept);
-    store.update({whole, coloured(100, 125, cv::Rect(95, 120, 10, 10))}, 1);
+    store.update({whole, coloured(100, 117, cv::Rect(95, 112, 10, 10))}, 1);
     REQUIRE(store.active_files().size() == 2);
     const int duplicate =
         store.active_files()[0].label == kept ? store.active_files()[1].label : store.active_files()[0].label;
@@ -473,8 +593,9 @@ TEST_CASE("every way the tracker changes a file's identity is an event", "[belie
     }
     SECTION("when both are active")
     {
-      // the fragment grows over the object: boxes overlap, the colours match
-      store.update({whole, coloured(102, 104, cv::Rect(95, 95, 15, 15))}, 2);
+      // the fragment drifts onto the object: boxes overlap, the colours match
+      // (by less than a box jump, which would be an event of its own)
+      store.update({whole, coloured(100, 109, cv::Rect(95, 104, 10, 10))}, 2);
       REQUIRE(store.active_files().size() == 1);
     }
     REQUIRE(store.events().size() == 1);
@@ -676,13 +797,21 @@ TEST_CASE("the belief is a key of the profile", "[belief][provenance]")
   CHECK(belief.hazard == 0.01);
   CHECK(belief.claim == 0.8);
   CHECK(belief.reliability == 0.9);
-  CHECK(belief.event_relaxation == 0.5);
+  // One number is the relaxation of every kind of event.
+  for (const double relaxation : belief.event_relaxation)
+  {
+    CHECK(relaxation == 0.5);
+  }
+  CHECK(belief.size_jump == 2.0);
+  CHECK(belief.position_jump == 1.5);
 
   // All of it is in the resolved text, and the text loads back to itself.
   const std::string text = AttentionSystem::config_yaml(cfg);
-  for (const char* line :
-       {"  belief:\n    model: posterior\n", "    vocabulary: 3\n", "    null_prior: 0.2\n", "    miss_rate: 0.05\n",
-        "    hazard: 0.01\n", "    claim: 0.8\n", "    reliability: 0.9\n", "    event_relaxation: 0.5\n"})
+  for (const char* line : {"  belief:\n    model: posterior\n", "    vocabulary: 3\n", "    null_prior: 0.2\n",
+                           "    miss_rate: 0.05\n", "    hazard: 0.01\n", "    claim: 0.8\n", "    reliability: 0.9\n",
+                           "    size_jump: 2\n", "    position_jump: 1.5\n",
+                           "    event_relaxation:\n      merge: 0.5\n      revival: 0.5\n      reidentification: 0.5\n"
+                           "      duplicate_fold: 0.5\n      size_jump: 0.5\n      position_jump: 0.5\n"})
   {
     CAPTURE(line);
     CHECK_THAT(text, ContainsSubstring(line));
@@ -726,6 +855,36 @@ TEST_CASE("the belief is a key of the profile", "[belief][provenance]")
                     ContainsSubstring("the prior must claim nothing"));
   CHECK_NOTHROW(apply("belief: {model: posterior, vocabulary: 1, null_prior: 0.5}\n"));
   CHECK_NOTHROW(apply("belief: {model: votes}\nidentification: {min_votes: 3}\n"));
+
+  // By kind: a kind the map leaves out keeps its default, and the defaults
+  // are the measured shares (docs/IDENTITY_CORE.md), not "every event forgets".
+  AttentionSystem::Config by_kind;
+  AttentionSystem::apply_config_yaml(
+      "belief: {model: posterior, size_jump: 3, position_jump: 0,\n"
+      "  event_relaxation: {reidentification: 0.3, size_jump: 0}}\n",
+      by_kind);
+  const LabelBelief::Params& kinds = by_kind.object_store.belief;
+  CHECK(kinds.relaxation(TrackingEvent::Merge) == 1.0);
+  CHECK(kinds.relaxation(TrackingEvent::Revival) == 0.8);
+  CHECK(kinds.relaxation(TrackingEvent::Reidentification) == 0.3);
+  CHECK(kinds.relaxation(TrackingEvent::DuplicateFold) == 0.2);
+  CHECK(kinds.relaxation(TrackingEvent::SizeJump) == 0.0);
+  CHECK(kinds.relaxation(TrackingEvent::PositionJump) == 0.9);
+  CHECK(kinds.size_jump == 3.0);
+  CHECK(kinds.position_jump == 0.0);
+  const std::string kinds_text = AttentionSystem::config_yaml(by_kind);
+  CHECK_THAT(kinds_text, ContainsSubstring("      reidentification: 0.3\n"));
+  AttentionSystem::Config kinds_again;
+  AttentionSystem::apply_config_yaml(config::ConfigLoader::parse(kinds_text, "resolved text").attention_system_yaml,
+                                     kinds_again);
+  CHECK(AttentionSystem::config_yaml(kinds_again) == kinds_text);
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, event_relaxation: {vanished: 1}}\n"),
+                    ContainsSubstring("vanished"));
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, event_relaxation: {revival: 1.5}}\n"),
+                    ContainsSubstring("event_relaxation in [0, 1]"));
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, size_jump: 1}\n"), ContainsSubstring("size_jump is 0 (off)"));
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, position_jump: -1}\n"),
+                    ContainsSubstring("size_jump is 0 (off)"));
 
   // The same when the model was set by an earlier text on the configuration.
   AttentionSystem::Config layered;

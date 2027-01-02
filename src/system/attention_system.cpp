@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -81,10 +82,10 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
   }
   if (const YAML::Node belief = node["belief"])
   {
-    reject_unknown_keys(
-        belief,
-        {"model", "vocabulary", "null_prior", "miss_rate", "hazard", "claim", "reliability", "event_relaxation"},
-        "attention_system.belief");
+    reject_unknown_keys(belief,
+                        {"model", "vocabulary", "null_prior", "miss_rate", "hazard", "claim", "reliability",
+                         "size_jump", "position_jump", "event_relaxation"},
+                        "attention_system.belief");
     LabelBelief::Params& params = cfg.object_store.belief;
     if (belief["model"])
     {
@@ -101,16 +102,50 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
     read_param(belief, "hazard", params.hazard);
     read_param(belief, "claim", params.claim);
     read_param(belief, "reliability", params.reliability);
-    read_param(belief, "event_relaxation", params.event_relaxation);
+    read_param(belief, "size_jump", params.size_jump);
+    read_param(belief, "position_jump", params.position_jump);
+    // One number for every kind of event, or a map by kind; a kind the map
+    // leaves out keeps its value.
+    if (const YAML::Node relaxation = belief["event_relaxation"])
+    {
+      if (relaxation.IsMap())
+      {
+        std::set<std::string> kinds;
+        for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+        {
+          kinds.insert(ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)));
+        }
+        reject_unknown_keys(relaxation, kinds, "attention_system.belief.event_relaxation");
+        for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+        {
+          read_param(relaxation, ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)),
+                     params.event_relaxation[static_cast<size_t>(kind)]);
+        }
+      }
+      else
+      {
+        params.event_relaxation.fill(relaxation.as<double>());
+      }
+    }
     const auto in_unit = [](double v, bool open) { return open ? v > 0.0 && v < 1.0 : v >= 0.0 && v <= 1.0; };
+    const bool relaxations_in_unit = std::all_of(params.event_relaxation.begin(), params.event_relaxation.end(),
+                                                 [&](double v) { return in_unit(v, false); });
     if (params.vocabulary < 1 || !in_unit(params.null_prior, true) || !in_unit(params.miss_rate, true) ||
         !in_unit(params.hazard, false) || !in_unit(params.claim, false) || params.claim <= 0.5 ||
-        !in_unit(params.event_relaxation, false) || !(params.reliability > 0.0 && params.reliability <= 1.0))
+        !relaxations_in_unit || !(params.reliability > 0.0 && params.reliability <= 1.0))
     {
       // claim > 0.5: two states can then never both be claimed.
       throw std::runtime_error(
           "attention_system.belief: vocabulary >= 1; null_prior and miss_rate in (0, 1); "
           "hazard and event_relaxation in [0, 1]; claim in (0.5, 1]; reliability in (0, 1]");
+    }
+    // A size ratio of 1 or less would call every frame a jump. (Written so
+    // that a value that is not a number is refused too.)
+    if (!(params.size_jump == 0.0 || params.size_jump > 1.0) || !(params.position_jump >= 0.0))
+    {
+      throw std::runtime_error(
+          "attention_system.belief: size_jump is 0 (off) or above 1; position_jump is 0 (off) "
+          "or above");
     }
     // The prior is where a belief starts and where forgetting takes it back to.
     // If it already met the claim, a label would be held without evidence and
@@ -336,7 +371,15 @@ std::string AttentionSystem::config_yaml(const Config& cfg, bool with_scheduling
     out.put("hazard", belief.hazard);
     out.put("claim", belief.claim);
     out.put("reliability", belief.reliability);
-    out.put("event_relaxation", belief.event_relaxation);
+    out.put("size_jump", belief.size_jump);
+    out.put("position_jump", belief.position_jump);
+    out.open("event_relaxation");
+    for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+    {
+      out.put(ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)),
+              belief.event_relaxation[static_cast<size_t>(kind)]);
+    }
+    out.close();
   }
   out.close();
   out.put("processors", cfg.processors);

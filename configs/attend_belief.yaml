@@ -62,7 +62,23 @@ attention_system:
     hazard: 0.02
     claim: 0.7
     reliability: 1.0
-    event_relaxation: 1.0
+    # A file that stays on a cluster whose box is no continuation of its last
+    # one is a tracking event: the area changed by more than size_jump either
+    # way, or the centre moved by more than position_jump longer box sides.
+    # 0 turns a check off.
+    size_jump: 2.0
+    position_jump: 1.5
+    # How much a file forgets at a tracking event, by kind: the share of such
+    # events that were a change of object on the development scenes of the
+    # scheduler pilot (docs/IDENTITY_CORE.md). One number in place of the map
+    # sets every kind; 1 forgets everything, 0 ignores the events.
+    event_relaxation:
+      merge: 1.0
+      revival: 0.8
+      reidentification: 0.15
+      duplicate_fold: 0.2
+      size_jump: 0.5
+      position_jump: 0.9
 
 output:
   output_dir: "results/"

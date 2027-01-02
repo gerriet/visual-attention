@@ -286,6 +286,10 @@ const char* ObjectFileStore::event_name(Event::Kind kind)
     return "reidentification";
   case Event::Kind::DuplicateFold:
     return "duplicate_fold";
+  case Event::Kind::SizeJump:
+    return "size_jump";
+  case Event::Kind::PositionJump:
+    return "position_jump";
   }
   return "revival";
 }
@@ -296,7 +300,7 @@ void ObjectFileStore::note_event(ObjectFile& file, Event::Kind kind, int frame, 
   file.last_event_frame = frame;
   if (config_.belief.enabled)
   {
-    file.belief.relax(config_.belief, config_.belief.event_relaxation);
+    file.belief.relax(config_.belief, config_.belief.relaxation(kind));
   }
   Event event;
   event.kind = kind;
@@ -470,6 +474,46 @@ void ObjectFileStore::update_file(ObjectFile& file, const Cluster& cluster, int 
   extend_trajectory(file, cluster.centroid, frame);
 }
 
+namespace
+{
+// Whether `after` is no continuation of `before`, and how: the rule the
+// scheduler pilot reset a belief on (eval/recognition_scheduler.py, prepare).
+// The size comes first: a cluster that doubles because it united with a
+// neighbour moves its centre by itself, so the distance then says nothing more.
+bool box_jump(const cv::Rect& before, const cv::Rect& after, const LabelBelief::Params& params, TrackingEvent& kind)
+{
+  const double area_before = std::max(static_cast<double>(before.width) * before.height, 1.0);
+  const double area_after = std::max(static_cast<double>(after.width) * after.height, 1.0);
+  const double ratio = area_after / area_before;
+  if (params.size_jump > 0.0 && (ratio > params.size_jump || ratio < 1.0 / params.size_jump))
+  {
+    kind = TrackingEvent::SizeJump;
+    return true;
+  }
+  const double dx = (after.x + after.width / 2.0) - (before.x + before.width / 2.0);
+  const double dy = (after.y + after.height / 2.0) - (before.y + before.height / 2.0);
+  if (params.position_jump > 0.0 && std::hypot(dx, dy) > params.position_jump * std::max(before.width, before.height))
+  {
+    kind = TrackingEvent::PositionJump;
+    return true;
+  }
+  return false;
+}
+} // namespace
+
+void ObjectFileStore::continue_file(ObjectFile& file, const Cluster& cluster, int frame)
+{
+  const cv::Rect before = file.bbox;
+  update_file(file, cluster, frame);
+  TrackingEvent kind = TrackingEvent::SizeJump;
+  // Only with a belief: the thresholds are its parameters, and without it
+  // nothing reads the events.
+  if (config_.belief.enabled && box_jump(before, file.bbox, config_.belief, kind))
+  {
+    note_event(file, kind, frame);
+  }
+}
+
 void ObjectFileStore::extend_trajectory(ObjectFile& file, const cv::Point& point, int frame) const
 {
   file.trajectory.push_back(point);
@@ -612,7 +656,7 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
   {
     if (file_to_cluster[f] >= 0)
     {
-      update_file(active_[f], clusters[file_to_cluster[f]], frame);
+      continue_file(active_[f], clusters[file_to_cluster[f]], frame);
       next_active.push_back(active_[f]);
     }
     else
@@ -950,7 +994,7 @@ void ObjectFileStore::update(const std::vector<Cluster>& clusters, int frame)
   {
     if (file_to_cluster[f] != -1)
     {
-      update_file(active_[f], clusters[file_to_cluster[f]], frame);
+      continue_file(active_[f], clusters[file_to_cluster[f]], frame);
       next_active.push_back(active_[f]);
     }
     else

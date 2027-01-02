@@ -16,7 +16,15 @@ attention_system:
     hazard: 0.02          # relaxation toward the prior, per frame
     claim: 0.7            # probability a label needs to be claimed
     reliability: 1.0      # a result of confidence c is right with probability reliability * c
-    event_relaxation: 1.0 # 1: a tracking event makes the file forget; 0: events are ignored
+    size_jump: 2.0        # a box whose area changes by more than this factor is an event (0: off)
+    position_jump: 1.5    # a box whose centre moves by more than this many box sides is one (0: off)
+    event_relaxation:     # how much a file forgets at an event, by kind (one number: every kind)
+      merge: 1.0
+      revival: 0.8
+      reidentification: 0.15
+      duplicate_fold: 0.2
+      size_jump: 0.5
+      position_jump: 0.9
 ```
 
 `configs/attend_belief.yaml` has the first stage of `configs/attend.yaml`, the
@@ -75,9 +83,9 @@ without a detection gives 0.9 for "no object".
 
 ## Tracking events
 
-The store reports what it does to a file's identity. Each event raises the
-file's `version` by one and relaxes its belief toward the prior by
-`event_relaxation`; the default of 1 is the pilot's `posterior+reset`.
+The store reports what happens to a file's identity. Each event raises the
+file's `version` by one and relaxes its belief toward the prior by the
+`event_relaxation` of its kind.
 
 | event | where it happens |
 | --- | --- |
@@ -85,6 +93,21 @@ file's `version` by one and relaxes its belief toward the prior by
 | `reidentification` | the same by appearance, under `persistent_identity` |
 | `duplicate_fold` | under `persistent_identity`, a look-alike file is folded into this one |
 | `merge` | thesis rule: a new file is made of two, or a predecessor continues after a merge |
+| `size_jump` | a file stays on a cluster whose box area changed by more than `size_jump` either way: clusters united or split |
+| `position_jump` | a file stays on a cluster whose box centre is more than `position_jump` longer sides of its last box away |
+
+The first four are the store's own bookkeeping. The two jumps are read off the
+boxes of a file that the store continues without a second thought; they are
+the pilot's rule for a reset, and they are reported only with the posterior.
+If both hold, the event is the size jump: a cluster that doubles moves its
+centre by itself.
+
+The relaxation of a kind is the probability that such an event moved the file
+to another object. The belief after the event is then the mixture Bayes asks
+for: with that probability the prior, otherwise what it was. The defaults are
+the measured shares, rounded ("How much to forget at an event", below); `merge`
+was not measured and stays at 1. `event_relaxation: 1` is the pilot's
+`posterior+reset`, which forgets everything at every event.
 
 Files taken from external cluster identities (`external_identity`) have no
 events: that tracker does not guess.
@@ -100,10 +123,12 @@ A recognition request is made for one version of a file
 (`Annotation::object_version`, stamped by `run_processor`). A result that comes
 back for an older version is dropped and counted
 (`ObjectFileStore::stale_results()`). It is dropped rather than discounted
-because after an event the belief stands at the prior, and a result about the
-object the file was on before would be its first evidence, which binds the old
-object's label to the new one. Every processor runs synchronously today, so no
-result is stale in practice; the check is for recognisers that answer later.
+because a result about the object the file was on before would count as
+evidence about the one it is on now, which binds the old object's label to the
+new one. For a kind of event that is rarely a change of object this throws
+away a result that was probably still right; that is the cautious side. Every
+processor runs synchronously today, so no result is stale in practice; the
+check is for recognisers that answer later.
 
 ## What reads it
 
