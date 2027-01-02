@@ -58,6 +58,12 @@ on attended native-resolution ROIs only — headless under `--attend`
   entry points, and add a `help_<binary>` test in `tests/CMakeLists.txt`.
 - Current measured performance and known gaps: `docs/PERFORMANCE.md`
   ("Current performance (v2)").
+- Experiments: the scene seeds in use are in a ledger,
+  `eval/seed_registry.json` (`eval/seed_registry.py` prints it). Tune on
+  development seeds. A confirmatory run needs a committed claim and
+  `--confirmatory NAME` (`eval/README.md`, "Scene seeds"); never edit the
+  ledger to get past a refusal. The rules every new experiment follows are in
+  `docs/HYPOTHESIS_CLOSURE_PLAN.md`.
 
 ## Coding
 - **Performance is a feature, measured not guessed.** Hot loops get a

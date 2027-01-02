@@ -3,13 +3,11 @@
 The order of work the review proposes. Sizes are rough: S is days, M is one to
 two weeks, L is more.
 
-**Where this stands (2026-12-29).** The decisions that opened this plan are
+**Where this stands (2027-01-02).** The decisions that opened this plan are
 taken and their results are in the normal documentation
 ([README.md](README.md) lists where). The direction is chosen: the allocation
 result first, the video-language result later
-([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Of the steps below, one part of
-step 1 is done: the code of the review's experiments is in the repository
-([README.md](README.md), "Where the experiment code is").
+([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Step 1 is done. Step 2 is next.
 
 ## What the review changes about the picture
 
@@ -43,37 +41,22 @@ Four things, each from more than one source.
    centre bias is controlled. `docs/STATUS.md` says so since 2026-12-27; all
    four rest on exploratory runs.
 
-## Step 1: make the instrument sound (M)
+## Step 1: make the instrument sound (done)
 
-No research; it removes the ways a result can be wrong without anyone noticing.
+No research; it removed ways a result can be wrong without anyone noticing.
+Done in January 2027 as three pull requests. What each brought is in the
+normal documentation:
 
-It is being done as three pull requests, in this order because the second
-changes the files the experiment code touches and the third needs the seed the
-second records:
-
-1. The experiment code in the repository. Done.
-2. The configuration decides, and every output says what ran. Done: every
-   output carries the git revision, the command line, the seed and the resolved
-   configuration with its hash; behaviour, processors, cadence and inhibition
-   parameters are profile keys; a key without effect in the mode is an error
+1. The experiment code in the repository ([README.md](README.md), "Where the
+   experiment code is").
+2. The configuration decides, and every output says what ran
    (`docs/INTERCHANGE_FORMAT.md`, "Provenance"; `docs/FIXES_2026-12.md`, under
    SYS-1). What it leaves out is in [BUGS.md](BUGS.md), section 3.
-3. Guard rails for experiments: the three points below.
-
-- **A seed registry.** A confirmatory run refuses a seed block that any earlier
-  run has used. The blocks spent by this review are listed in
-  [README.md](README.md). The seed of a run is in its outputs since the second
-  pull request, which is what the registry reads.
-- Repair the tests that cannot fail ([BUGS.md](BUGS.md), section 6).
-- Adopt four rules for every new experiment, because each would have caught one
-  of this review's findings:
-  1. a chance floor at an identical budget (H2);
-  2. the plainest engineering baseline, tuned as carefully as the model's own
-     arm (H1, H2, H7);
-  3. an oracle, so the distance to the best possible is known (H1);
-  4. the controller's cost on the same axis as the saving it buys (H2).
-  And one for synthetic scenes: identity must not be readable from appearance
-  (H7).
+3. Guard rails for experiments: a ledger of scene seeds and the check behind
+   `--confirmatory` (`eval/README.md`, "Scene seeds"); the tests that could
+   not fail, repaired (`docs/FIXES_2026-12.md`, "Since (2027-01)"; what they
+   still do not cover is in [BUGS.md](BUGS.md), section 6); and five rules for
+   every new experiment (`docs/HYPOTHESIS_CLOSURE_PLAN.md`).
 
 ## Step 2: the identity core (M)
 
@@ -179,5 +162,5 @@ Small, and none blocks the steps above.
 - Whether `object_files.features_by_name` stays on in
   `configs/demo_stereo.yaml`.
 - Which two hypotheses get a confirmatory rerun first. The review suggested
-  rerunning the two that matter most on fresh seeds once the seed registry
-  exists.
+  rerunning the two that matter most on fresh seeds. The seed registry exists
+  now; a rerun starts with a claim (`eval/README.md`, "Scene seeds").
