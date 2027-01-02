@@ -164,11 +164,21 @@ object files. This is the least robust part of the code.
 | SYS-7 | Proto-objects copy the parent cluster's features and saliency | Two touching objects get identical feature vectors; the thesis correspondence cannot tell them apart. Also recomputes a full-frame colour distance per cluster | read |
 | ARCH-5 (rest) | `feature_distance` returns 0.0 when two feature vectors differ in length, and the applicable feature set changes between frame 0 and frame 1. `object_files.features_by_name` removes this and is off by default | With the key off, the thesis rule's feature criterion is vacuous at frame 1. Only profiles with `correspondence: thesis` reach it: the two frozen field profiles, which keep the old behaviour on purpose, and `configs/demo_stereo.yaml`, where the key is on | run |
 | SYS-2 (rest) | After an unresolved merge the new file gets a copy of both predecessors' votes and the predecessors keep theirs | If one is revived later its evidence exists twice. Moot with a label posterior ([OPPORTUNITIES.md](OPPORTUNITIES.md), step 1) | read |
+| — | `hog-person` confidences depend on the number of threads | The same binary gives other confidences with the default thread count than with two (1 of 16 annotations differed in one comparison); at one thread two binaries agreed. Two runs can only be compared at one thread. Cause not looked for | run |
+| — | `AttentionSystem::apply_config_yaml` changes the configuration it is given while it reads, and leaves those changes when it then refuses a key | Nothing in the binaries (a refusal ends the run). A caller that catches the error and goes on holds a half-applied configuration; `tests/test_belief.cpp` works around it | read |
 
 Design consequences are in [ARCHITECTURE.md](ARCHITECTURE.md): there is no
 identity slot beyond a three-float mean colour, verdicts bind to a label by
 integer with no version, and nothing detects that a recognised label no longer
 describes the tracked object.
+
+*Since (2027-01):* a label posterior is there as an opt-in
+(`attention_system.belief.model: posterior`,
+[`docs/IDENTITY_CORE.md`](../IDENTITY_CORE.md)): a result that finds nothing is
+evidence, a belief fades, a tracking event reopens the file, and a result
+carries the version of the file it was asked for. The rows above describe the
+default, which is still the vote counter. What the first measurement found
+open: the store reports one change of a file's object in ten to one in five.
 
 ## 5. Pipeline, features and CLI
 
