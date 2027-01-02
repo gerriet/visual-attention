@@ -1,9 +1,11 @@
 """Unit tests for the recognition-scheduler pilot (eval/recognition_scheduler.py):
 geometry, the simulated recogniser, belief models, policies on toy cases, metrics."""
 
+import json
 import os
 import random
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -205,9 +207,125 @@ class TestSimulation(unittest.TestCase):
         self.assertAlmostEqual(f["files_per_object"], 1.0)
         self.assertAlmostEqual(f["switches_per_track"], 0.0)
 
+    def test_summary_of_a_run_with_budgets_of_its_own(self):
+        # --budgets 0.5,1: the area under the curve is over the budgets that
+        # ran, not over the default list (which stopped the summary).
+        budgets, q0s = (0.5, 1.0), (0.9,)
+        key, res = rs.job(("t/s", tracks(), budgets, q0s, rs.HAZARD, "real"))
+        summary = rs.summarize({"t": {"s": res}}, budgets, q0s)
+        self.assertIn("round-robin|posterior+reset|0.9", summary["trackers"]["t"]["auc"])
+        self.assertEqual(summary["trackers"]["t"]["n_scenes"], 1)
+
     def test_auc_of_constant_knowledge(self):
         res = {"t": {"s": {"runs": {"p|m|%s|0.9" % b: {"knowledge": 1.0} for b in rs.BUDGETS}}}}
         self.assertAlmostEqual(rs.auc(res, "t", "p", "m", 0.9)[0], 0.975)
+
+
+def tracks(events=True):
+    """One file on one object. It is seen on frames 0, 1 and 3: the gap before
+    frame 3 is what the inferred rule flags. The store reports an event on
+    frame 1, where the boxes show nothing."""
+    box = [10, 10, 20, 20]
+    seen = (0, 1, 3)
+    out = {"size": [100, 100], "n_ids": 1, "onset": {"0": 0}, "frames": 4,
+           "gt": {str(f): [[0, [10, 10, 30, 30]]] for f in range(4)},
+           "files": {str(f): ([[1, box, 0.5, 0, f]] if f in seen else []) for f in range(4)}}
+    if events:
+        out["events"] = {"0": [], "1": [["revival", 1]], "2": [], "3": []}
+    return out
+
+
+def flags(prepared, name):
+    return [[getattr(c, name) for c in row] for row in prepared.cands]
+
+
+class TestEventSources(unittest.TestCase):
+    """What resets a posterior+reset belief: the discontinuities inferred from
+    the boxes (the pilot as published) or the store's own tracking events."""
+
+    def test_the_default_is_the_inferred_rule_of_the_pilot(self):
+        p = rs.prepare(tracks())
+        self.assertEqual(flags(p, "event"), [[False], [False], [], [True]])
+
+    def test_real_events_are_the_ones_the_store_reported(self):
+        p = rs.prepare(tracks(), events="real")
+        self.assertEqual(flags(p, "event"), [[False], [True], [], [False]])
+
+    def test_both_signals_stay_on_the_candidate_whichever_is_used(self):
+        for source in rs.EVENT_SOURCES:
+            p = rs.prepare(tracks(), events=source)
+            self.assertEqual(flags(p, "inferred"), [[False], [False], [], [True]], source)
+            self.assertEqual(flags(p, "real"), [[False], [True], [], [False]], source)
+
+    def test_an_event_on_another_file_is_not_this_files(self):
+        tr = tracks()
+        tr["events"]["1"] = [["duplicate_fold", 7]]
+        self.assertEqual(flags(rs.prepare(tr, events="real"), "event"), [[False], [False], [], [False]])
+
+    def test_real_events_need_tracks_that_carry_them(self):
+        with self.assertRaises(ValueError):
+            rs.prepare(tracks(events=False), events="real")
+        with self.assertRaises(ValueError):
+            rs.prepare(tracks(), events="guessed")
+        rs.prepare(tracks(events=False))  # the inferred rule needs nothing but the boxes
+
+    def test_tracker_facts_say_how_often_each_signal_fires(self):
+        facts = rs.tracker_facts(rs.prepare(tracks()))
+        self.assertAlmostEqual(facts["events_real"], 1 / 3)  # three file-frames
+        self.assertAlmostEqual(facts["events_inferred"], 1 / 3)
+        self.assertAlmostEqual(facts["events_inferred_only"], 1 / 3)
+        self.assertAlmostEqual(facts["events_real_only"], 1 / 3)
+
+    def test_a_reset_follows_the_chosen_signal(self):
+        # The object under the file changes on frame 20. Only a reset on that
+        # frame lets the belief drop the old identity at once.
+        def wrong(event_frame):
+            cands = [[cand(1, gid=0 if f < 20 else 1, event=(f == event_frame))] for f in range(40)]
+            p = rs.Prepared(2, [0, 1], 40, cands, [[0 if f < 20 else 1] for f in range(40)], {}, [], "ev")
+            return rs.simulate(p, "round-robin", "posterior+reset", 0.5, 0.9)["wrong"]
+
+        self.assertEqual(wrong(20), 0.0)
+        self.assertGreater(wrong(None), 0.0)
+
+    def test_tracks_cached_without_events_are_made_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tracks.json")
+            self.assertIsNone(rs.cached_tracks(path))
+            for content, expected in ((tracks(events=False), None), (tracks(), tracks())):
+                with open(path, "w") as handle:
+                    json.dump(content, handle)
+                self.assertEqual(rs.cached_tracks(path), expected)
+
+
+class TestProfileWithEvents(unittest.TestCase):
+    """The system writes tracking events into a trace only with the belief key."""
+
+    def derived(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "profile.yaml")
+            with open(source, "w") as handle:
+                handle.write(text)
+            with open(rs.profile_with_events(source, folder)) as handle:
+                return handle.read()
+
+    def test_a_profile_without_a_second_stage_block_gets_one(self):
+        text = self.derived("pipeline:\n  fusion: weighted-sum\n")
+        self.assertTrue(text.startswith("pipeline:\n  fusion: weighted-sum\n"))
+        self.assertTrue(text.endswith("attention_system:\n  belief:\n    model: posterior\n"))
+
+    def test_the_key_joins_an_existing_block(self):
+        text = self.derived("attention_system:\n  persistent_identity: true\noutput:\n  display: false\n")
+        self.assertEqual(text, "attention_system:\n  belief:\n    model: posterior\n  persistent_identity: true\n"
+                               "output:\n  display: false\n")
+
+    def test_a_profile_that_sets_the_belief_itself_is_left_alone(self):
+        own = "attention_system:\n  belief:\n    model: posterior\n    hazard: 0.05\n"
+        self.assertEqual(self.derived(own), own)
+
+    def test_no_profile_is_the_key_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(rs.profile_with_events(None, folder)) as handle:
+                self.assertEqual(handle.read(), "\nattention_system:\n  belief:\n    model: posterior\n")
 
 
 if __name__ == "__main__":
