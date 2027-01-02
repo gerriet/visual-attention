@@ -882,6 +882,10 @@ TEST_CASE("the belief is a key of the profile", "[belief][provenance]")
                     ContainsSubstring("vanished"));
   CHECK_THROWS_WITH(apply("belief: {model: posterior, event_relaxation: {revival: 1.5}}\n"),
                     ContainsSubstring("event_relaxation in [0, 1]"));
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, event_relaxation: [1, 0.5]}\n"),
+                    ContainsSubstring("event_relaxation: a number"));
+  CHECK_THROWS_WITH(apply("belief: {model: posterior, event_relaxation: ~}\n"),
+                    ContainsSubstring("event_relaxation: a number"));
   CHECK_THROWS_WITH(apply("belief: {model: posterior, size_jump: 1}\n"), ContainsSubstring("size_jump is 0 (off)"));
   CHECK_THROWS_WITH(apply("belief: {model: posterior, position_jump: -1}\n"),
                     ContainsSubstring("size_jump is 0 (off)"));

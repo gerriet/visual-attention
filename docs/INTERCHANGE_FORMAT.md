@@ -283,7 +283,9 @@ In a trace, each `frame_NNNN/state.json`:
 - **`events`**: what happened to a file's identity on the frame. `kind` is one
   of `merge`, `revival`, `reidentification`, `duplicate_fold`, `size_jump`,
   `position_jump` (docs/IDENTITY_CORE.md, "Tracking events"); `label` is the
-  file, `other` the second file of a merge or fold.
+  file, `other` the second file of a merge or fold. A file can have several
+  events on a frame, and an event can name a file that a fold of the same
+  frame removed: it is then in no `objects` list.
 - **`version`** counts the file's tracking events. A recognition request is
   made for one version of a file; each entry of `annotations` for an object
   file carries that `version` too.

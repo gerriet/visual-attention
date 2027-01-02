@@ -149,148 +149,199 @@ Keeping the belief costs no measurable time: `vtest.avi`, 300 frames,
 and 2.57 s with it on (median of five interleaved runs), with the same
 scanpath.
 
-## How often events happen (a first look, not a result)
+## How much to forget at an event
 
-Counted on one development-seed scene of the pilot (`n6-slow`, seed 0, 120
-frames) and on the first frames of `data/samples/video/vtest.avi`, with
-`configs/attend.yaml` (position only) and `configs/attend_identity.yaml`. A
-file-frame is one active file on one frame. There is no ground truth in these
-counts.
+Counted against ground truth on the pilot's synthetic scenes (development
+seeds 0 to 9, four cells, 40 scenes per tracker; `event_counts` in
+`eval/recognition_scheduler.py`). A file-frame is one active file on one
+frame. A change of object is a file-frame on which the object a file covers is
+another than the last one it covered. Shares carry a 95% interval from
+resampling scenes. Seeds 10 to 19 were run afterwards, with the defaults
+already set.
 
-| stream | tracker | file-frames | with an event | flagged by the pilot's inferred rule |
-| --- | --- | --- | --- | --- |
-| n6-slow, seed 0 | position only | 540 | 3 | 13 |
-| n6-slow, seed 0 | persistent identity | 540 | 7 | 17 |
-| vtest, 60 frames | position only | 906 | 242 | 531 |
-| vtest, 60 frames | persistent identity | 894 | 365 | 604 |
+| tracker | kind of event | events | a change of object | share | share on seeds 10 to 19 | default |
+| --- | --- | --- | --- | --- | --- | --- |
+| persistent identity | `reidentification` | 1355 | 208 | 0.15 [0.12, 0.18] | 0.17 [0.14, 0.19] | 0.15 |
+| persistent identity | `duplicate_fold` | 130 | 26 | 0.20 [0.14, 0.26] | 0.18 [0.10, 0.25] | 0.2 |
+| persistent identity | `size_jump` | 2231 | 1019 | 0.46 [0.43, 0.48] | 0.44 [0.41, 0.48] | 0.5 |
+| persistent identity | `position_jump` | 26 | 23 | 0.88 [0.74, 1.00] | 0.84 [0.67, 1.00] | 0.9 |
+| persistent identity | no event (per file-frame) | 26453 | 954 | 0.04 [0.03, 0.04] | 0.03 [0.03, 0.04] | `hazard` 0.02 |
+| position only | `revival` | 811 | 645 | 0.80 [0.74, 0.84] | 0.81 [0.75, 0.86] | 0.8 |
+| position only | `size_jump` | 2262 | 1147 | 0.51 [0.48, 0.53] | 0.49 [0.47, 0.50] | 0.5 |
+| position only | `position_jump` | 44 | 42 | 0.95 [0.89, 1.00] | 0.96 [0.89, 1.00] | 0.9 |
+| position only | no event (per file-frame) | 27036 | 1047 | 0.04 [0.03, 0.05] | 0.04 [0.03, 0.05] | `hazard` 0.02 |
 
-Every real event was also flagged by the inferred rule, except 20 of the 365 in
-the last row. The rule flags 1.7 to 4.3 times as many file-frames as have an
-event, so the pilot's `posterior+reset` forgot more often than the system will.
-It may also have caught what the store cannot report: a file that moves to
-another object without the tracker noticing is no event, and only the hazard
-covers it.
+The defaults are these shares, rounded. With them, on these scenes:
 
-On the video, events are frequent, and forgetting at each of them costs most of
-what is held. With `configs/attend_belief.yaml`, `hog-person` and 120 frames,
-an active file holds a claim (a label or "no object") on 23% of file-frames
-with `event_relaxation: 1` and on 48% with `0`; with persistent identity added,
-on 18% and 62%. Which of the two is more often right needs ground truth. The
-default of 1 is the pilot's, measured where events are rare.
+- **The store's own four kinds saw little.** They came with 10.5% of all
+  changes of object under persistent identity and 22.4% under position only. A
+  file mostly moves to another object while the store continues it.
+- **The box jumps see most of the rest.** With them the events come with
+  56.9% and 63.7% of all changes, which is what the pilot's inferred rule saw
+  (56.5% and 63.7%). Nearly all of it is `size_jump`: two objects touch, their
+  clusters unite, and the file goes on with the united cluster and later with
+  one half of it.
+- **Four changes in ten have no signal** (43.1% and 36.3%). Only the hazard
+  covers them. They happen on 3.6% to 3.9% of the file-frames without an
+  event; the hazard of 0.02 is the pilot's and was not set from this count.
+- **The kinds differ by a factor of six.** A re-identification is a change of
+  object in one case of six or seven, a revival by position in four of five.
 
-## Against the vote counter, with real events (exploratory)
+## Against the vote counter (exploratory)
 
 The measurement the roadmap asks for, as a first pass. It is exploratory: the
-scenes are development seeds 0 to 9 of the pilot's four cells (40 scenes per
-tracker), nothing was predicted beforehand, and no block was claimed. The
-recogniser is the pilot's simulated one, and the beliefs are replayed by
-`eval/recognition_scheduler.py` over the tracker's real output; its
-`Posterior` is the class the C++ belief is pinned to. The replay can now reset
-a belief on the store's own events instead of inferring them:
+scenes are development seeds, nothing was predicted beforehand, and no block
+was claimed. The recogniser is the pilot's simulated one, and the beliefs are
+replayed by `eval/recognition_scheduler.py` over the tracker's real output;
+its `Posterior` is the class the C++ belief is pinned to. Checkout and binary:
+`a79510f`, clean.
 
 ```bash
-eval/recognition_scheduler.py --seed0 0 --seeds 10 --events inferred --out results/identity_core_dev
-eval/recognition_scheduler.py --seed0 0 --seeds 10 --events real --out results/identity_core_dev
+eval/recognition_scheduler.py --seed0 0 --seeds 10 --out results/dev                                  # reset, inferred: the pilot
+eval/recognition_scheduler.py --seed0 0 --seeds 10 --events real --relaxation all=1 --out results/dev  # reset at every store event
+eval/recognition_scheduler.py --seed0 0 --seeds 10 --events real --out results/dev                     # store events, by kind
 ```
 
-**How often each signal fires**, per file-frame:
-
-| tracker | store event | inferred rule | inferred only | store only |
-| --- | --- | --- | --- | --- |
-| persistent identity | 4.4% | 10.8% | 6.7% | 0.3% |
-| position only | 2.3% | 9.2% | 6.9% | 0.0% |
-
-**Results at one call per frame.** `q0` is the recogniser's accuracy on a
-fully covered object. Differences are paired over scenes, with a 95% bootstrap
-interval. "wrong" and "knowledge" are the pilot's measures; the vote counter
-and the posterior do not claim at equal rates, so a lower wrong-belief rate is
-in part a lower claim rate.
+**Results at one call per frame**, seeds 0 to 9. `q0` is the recogniser's
+accuracy on a fully covered object. Differences are paired over scenes, with a
+95% bootstrap interval. "wrong" and "knowledge" are the pilot's measures; the
+arms do not claim at equal rates, so a lower wrong-belief rate is in part a
+lower claim rate.
 
 Wrong-belief rate:
 
-| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, real | real − vote counter | real − inferred |
-|---|---|---|---|---|---|---|---|---|
-| persistent identity | round-robin | 0.6 | 0.285 | 0.106 | 0.031 | 0.075 | -0.210 [-0.239, -0.181] | +0.044 [+0.037, +0.051] |
-| persistent identity | round-robin | 0.9 | 0.294 | 0.164 | 0.131 | 0.172 | -0.122 [-0.145, -0.099] | +0.041 [+0.027, +0.057] |
-| persistent identity | identification | 0.6 | 0.397 | 0.057 | 0.019 | 0.043 | -0.354 [-0.389, -0.319] | +0.024 [+0.018, +0.031] |
-| persistent identity | identification | 0.9 | 0.382 | 0.087 | 0.029 | 0.067 | -0.315 [-0.352, -0.279] | +0.038 [+0.031, +0.046] |
-| position only | round-robin | 0.6 | 0.292 | 0.097 | 0.029 | 0.080 | -0.212 [-0.237, -0.189] | +0.051 [+0.043, +0.061] |
-| position only | round-robin | 0.9 | 0.320 | 0.189 | 0.131 | 0.201 | -0.119 [-0.168, -0.067] | +0.070 [+0.047, +0.093] |
-| position only | identification | 0.6 | 0.418 | 0.083 | 0.023 | 0.073 | -0.346 [-0.385, -0.305] | +0.049 [+0.040, +0.059] |
-| position only | identification | 0.9 | 0.466 | 0.171 | 0.055 | 0.147 | -0.319 [-0.352, -0.283] | +0.092 [+0.076, +0.110] |
+| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, events | + by kind, events | by kind − vote counter | by kind − reset, events |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| persistent identity | round-robin | 0.6 | 0.285 | 0.106 | 0.031 | 0.030 | 0.051 | -0.234 [-0.262, -0.206] | +0.021 [+0.017, +0.024] |
+| persistent identity | round-robin | 0.9 | 0.294 | 0.164 | 0.131 | 0.131 | 0.131 | -0.163 [-0.195, -0.134] | +0.000 [-0.003, +0.003] |
+| persistent identity | identification | 0.6 | 0.397 | 0.057 | 0.019 | 0.019 | 0.024 | -0.373 [-0.410, -0.337] | +0.005 [+0.003, +0.007] |
+| persistent identity | identification | 0.9 | 0.382 | 0.087 | 0.029 | 0.029 | 0.031 | -0.351 [-0.393, -0.310] | +0.002 [+0.001, +0.003] |
+| position only | round-robin | 0.6 | 0.292 | 0.097 | 0.029 | 0.029 | 0.043 | -0.248 [-0.274, -0.223] | +0.015 [+0.010, +0.020] |
+| position only | round-robin | 0.9 | 0.320 | 0.189 | 0.131 | 0.131 | 0.132 | -0.188 [-0.217, -0.158] | +0.000 [-0.000, +0.001] |
+| position only | identification | 0.6 | 0.418 | 0.083 | 0.023 | 0.023 | 0.028 | -0.390 [-0.430, -0.350] | +0.005 [+0.003, +0.007] |
+| position only | identification | 0.9 | 0.466 | 0.171 | 0.055 | 0.055 | 0.056 | -0.410 [-0.437, -0.382] | +0.001 [+0.000, +0.002] |
 
 Knowledge:
 
-| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, real | real − vote counter | real − inferred |
-|---|---|---|---|---|---|---|---|---|
-| persistent identity | round-robin | 0.6 | 0.442 | 0.339 | 0.184 | 0.242 | -0.200 [-0.232, -0.169] | +0.058 [+0.048, +0.069] |
-| persistent identity | round-robin | 0.9 | 0.521 | 0.605 | 0.557 | 0.593 | +0.072 [+0.045, +0.099] | +0.036 [+0.026, +0.047] |
-| persistent identity | identification | 0.6 | 0.451 | 0.124 | 0.076 | 0.099 | -0.352 [-0.405, -0.300] | +0.023 [+0.018, +0.029] |
-| persistent identity | identification | 0.9 | 0.539 | 0.258 | 0.176 | 0.218 | -0.321 [-0.371, -0.271] | +0.041 [+0.034, +0.050] |
-| position only | round-robin | 0.6 | 0.256 | 0.216 | 0.180 | 0.210 | -0.045 [-0.058, -0.033] | +0.030 [+0.022, +0.039] |
-| position only | round-robin | 0.9 | 0.316 | 0.513 | 0.543 | 0.544 | +0.228 [+0.208, +0.247] | +0.001 [-0.008, +0.010] |
-| position only | identification | 0.6 | 0.302 | 0.141 | 0.114 | 0.136 | -0.166 [-0.207, -0.125] | +0.022 [+0.018, +0.027] |
-| position only | identification | 0.9 | 0.377 | 0.311 | 0.270 | 0.307 | -0.071 [-0.112, -0.030] | +0.037 [+0.031, +0.043] |
+| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, events | + by kind, events | by kind − vote counter | by kind − reset, events |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| persistent identity | round-robin | 0.6 | 0.442 | 0.339 | 0.184 | 0.182 | 0.267 | -0.174 [-0.205, -0.144] | +0.085 [+0.074, +0.098] |
+| persistent identity | round-robin | 0.9 | 0.521 | 0.605 | 0.557 | 0.555 | 0.575 | +0.054 [+0.031, +0.078] | +0.020 [+0.015, +0.025] |
+| persistent identity | identification | 0.6 | 0.451 | 0.124 | 0.076 | 0.075 | 0.087 | -0.363 [-0.418, -0.310] | +0.012 [+0.008, +0.015] |
+| persistent identity | identification | 0.9 | 0.539 | 0.258 | 0.176 | 0.176 | 0.188 | -0.350 [-0.402, -0.298] | +0.012 [+0.009, +0.016] |
+| position only | round-robin | 0.6 | 0.256 | 0.216 | 0.180 | 0.180 | 0.198 | -0.058 [-0.072, -0.045] | +0.018 [+0.013, +0.023] |
+| position only | round-robin | 0.9 | 0.316 | 0.513 | 0.543 | 0.543 | 0.544 | +0.228 [+0.209, +0.246] | +0.001 [+0.001, +0.002] |
+| position only | identification | 0.6 | 0.302 | 0.141 | 0.114 | 0.114 | 0.118 | -0.184 [-0.225, -0.144] | +0.004 [+0.002, +0.006] |
+| position only | identification | 0.9 | 0.377 | 0.311 | 0.270 | 0.270 | 0.271 | -0.106 [-0.147, -0.066] | +0.001 [+0.000, +0.002] |
 
 What this shows, over 0.5, 1 and 2 calls per frame, two policies, two values
-of `q0` and both trackers (24 cells):
+of `q0` and both trackers (24 cells). In brackets: seeds 10 to 19.
 
-1. **Against the vote counter, the posterior with resets on store events is
-   wrong less often** in 23 cells, by 0.03 to 0.45; in one the difference is
-   +0.003 [-0.044, +0.052]. The `identification` policy with the vote counter
-   is wrong on 25% to 55% of object-frames, with the posterior on 3% to 15%.
-2. **It also knows less in most cells.** Knowledge is clearly higher only
-   with round-robin at `q0` 0.9 (+0.07 to +0.08 with persistent identity,
-   +0.21 to +0.24 with position only). With `q0` 0.6, and with
-   `identification` at either value, the vote counter holds more correct
-   claims, by up to 0.36, except in two cells where the two cannot be told
-   apart. A claim at probability 0.7 takes more agreeing results than two
-   votes, and `identification` stops looking at a file it has settled.
-3. **The store's events carry a part of what the inferred rule did.** Against
-   the posterior without resets, resets on store events cut the wrong-belief
-   rate by 0.003 to 0.032 in 20 cells and raise it by about 0.01 in four
-   (round-robin, `q0` 0.9, one and two calls per frame). The inferred rule cut
-   it by 0.002 to 0.132. With resets on store events the belief is wrong more
-   often than with the inferred rule in all 24 cells (+0.014 to +0.102) and
-   knows more in 22 (in one the two are equal, in one it knows less).
+1. **Against the vote counter, the posterior with events by kind is wrong less
+   often in all 24 cells**, by 0.09 to 0.51 [24 cells, 0.08 to 0.50]. It knows
+   more in 6 cells, all of them round-robin at `q0` 0.9, and less in 16 [6 and
+   17], by up to 0.38 [0.37]: a claim at probability 0.7 takes more agreeing
+   results than two votes, and `identification` stops looking at a file it has
+   settled.
+2. **The store's events now do what the pilot's inferred rule did.** A reset
+   at every store event and a reset at every inferred flag differ by at most
+   0.001 in wrong beliefs and 0.002 in knowledge [0.001 and 0.003].
+3. **Forgetting by kind keeps more and costs a little.** Against a reset at
+   every event, knowledge is higher in 22 cells, by up to 0.10 [21 cells, up to
+   0.10], and the wrong-belief rate is higher in 18, by up to 0.025 [17 cells,
+   up to 0.027]. It is a trade, not a gain on both.
+4. **Against the posterior without events**, by kind is wrong less often in all
+   24 cells, by 0.005 to 0.13 [23 cells], and knows less in 21, by up to 0.08
+   [21 cells, up to 0.07].
 
-**Why the store's events carry so little**, counted on the same tracks
-against ground truth. A switch is a file-frame on which the object a file
-covers is another than the last one it covered:
+## On real video
 
-| tracker | file-frames | switches | with a store event | with an inferred flag | with neither | store events that are switches | inferred flags that are switches |
+Two findings, both without a confidence interval.
+
+**Two tracking clips with ground truth** (MOT15 train, the first 240 frames of
+PETS09-S2L1 and the 179 of TUD-Stadtmitte, the pilot's clips; objects are
+saliency segments, ground truth are the annotated people):
+
+```bash
+eval/recognition_scheduler.py --seed0 0 --seeds 1 --events real --mot data/MOT15/2DMOT2015/train --out results/mot
+```
+
+Most files are on no annotated person (the tracker covers a fraction of
+0.23 to 0.41 of the person-frames), so the shares below are taken over the events
+on a file that covers a person on that frame and covered one before.
+
+| clip | tracker | file-frames | with an event | kind of event | events | on a person before and after | of these a change of person |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| persistent identity | 30146 | 2211 (7.3%) | 10.5% | 56.5% | 43.1% | 232 of 1473 (15.8%) | 1249 of 3598 (34.7%) |
-| position only | 30153 | 2881 (9.6%) | 22.4% | 63.7% | 36.3% | 645 of 811 (79.5%) | 1834 of 3117 (58.8%) |
+| PETS09-S2L1 | persistent identity | 4606 | 75% | `reidentification` | 1864 | 39 | 25 (0.64) |
+| PETS09-S2L1 | persistent identity | 4606 | 75% | `duplicate_fold` | 300 | 51 | 18 (0.35) |
+| PETS09-S2L1 | persistent identity | 4606 | 75% | `size_jump` | 1337 | 115 | 50 (0.43) |
+| PETS09-S2L1 | persistent identity | 4606 | 75% | `position_jump` | 192 | 1 | 1 (1.00) |
+| PETS09-S2L1 | persistent identity | 4606 | 75% | no event | 1162 | 197 | 17 (0.09) |
+| PETS09-S2L1 | position only | 4717 | 69% | `revival` | 1552 | 31 | 17 (0.55) |
+| PETS09-S2L1 | position only | 4717 | 69% | `size_jump` | 1536 | 149 | 64 (0.43) |
+| PETS09-S2L1 | position only | 4717 | 69% | `position_jump` | 168 | 1 | 0 (0.00) |
+| PETS09-S2L1 | position only | 4717 | 69% | no event | 1461 | 244 | 21 (0.09) |
+| TUD-Stadtmitte | persistent identity | 1804 | 74% | `reidentification` | 741 | 67 | 37 (0.55) |
+| TUD-Stadtmitte | persistent identity | 1804 | 74% | `duplicate_fold` | 163 | 46 | 23 (0.50) |
+| TUD-Stadtmitte | persistent identity | 1804 | 74% | `size_jump` | 454 | 21 | 8 (0.38) |
+| TUD-Stadtmitte | persistent identity | 1804 | 74% | `position_jump` | 100 | 0 | – |
+| TUD-Stadtmitte | persistent identity | 1804 | 74% | no event | 464 | 82 | 23 (0.28) |
+| TUD-Stadtmitte | position only | 1912 | 65% | `revival` | 621 | 48 | 12 (0.25) |
+| TUD-Stadtmitte | position only | 1912 | 65% | `size_jump` | 512 | 21 | 7 (0.33) |
+| TUD-Stadtmitte | position only | 1912 | 65% | `position_jump` | 117 | 0 | – |
+| TUD-Stadtmitte | position only | 1912 | 65% | no event | 662 | 192 | 62 (0.32) |
 
-The store reports one switch in ten (persistent identity) to one in five
-(position only): a file mostly moves to another object without any change in
-the store's bookkeeping. And with persistent identity five of six store events
-are no switch at all, because a re-identification that works brings the file
-back to its object; forgetting at those costs knowledge and removes no error.
-The inferred rule sees more than half of the switches and is right in a third
-to three fifths of its flags. Four in ten switches have neither signal, and
-only the hazard covers them.
+- **Events are the normal case here, not the exception**: 65% to 75% of the
+  file-frames have one, against 10% to 12% on the synthetic scenes.
+- **`size_jump` carries over** (0.33 to 0.43 against 0.46 to 0.51).
+  **`reidentification` does not**: 0.55 and 0.64 against 0.15. Re-identifying
+  by mean colour works among coloured disks and not among pedestrians. Revival
+  and fold differ too, on counts of 31 to 51.
+- **Against the vote counter the picture turns round.** At one call per frame
+  and `q0` 0.9, over both trackers, both clips and both policies, the vote
+  counter is wrong on 0.00 to 0.06 of the object-frames and knows 0.00 to 0.04; the posterior
+  without events 0.04 to 0.31 and 0.04 to 0.09; with events by kind 0.02 to 0.19 and 0.02 to 0.06.
+  The files are short-lived, two agreeing votes seldom come together, and the
+  vote counter claims next to nothing. The pilot's finding stands: on these
+  clips the tracker is the bottleneck.
 
-The pilot's conclusion that a real event "should help at least as much" as the
-inferred one (`docs/RECOGNITION_SCHEDULER_PILOT.md`, conclusion 3) is not
-supported on these scenes.
+**A surveillance video with a real recogniser, no ground truth**
+(`data/samples/video/vtest.avi`, 120 frames, `configs/attend_belief.yaml`,
+`hog-person`, one thread). About 1750 file-frames per run; under position
+only 506 have a `size_jump`, 516 a `revival` and 54 a `position_jump`.
+
+| tracker | tracking events | calls | file-frames with a claim | a label | "no object" |
+| --- | --- | --- | --- | --- | --- |
+| position only | events ignored | 118 | 48.3% | 8.9% | 39.3% |
+| position only | store events, reset (first slice) | 118 | 23.4% | 4.3% | 19.1% |
+| position only | with jumps, reset | 74 | 7.6% | 3.0% | 4.6% |
+| position only | with jumps, by kind (default) | 74 | 7.6% | 3.0% | 4.6% |
+| persistent identity | events ignored | 116 | 62.1% | 13.6% | 48.5% |
+| persistent identity | store events, reset (first slice) | 105 | 18.0% | 4.8% | 13.2% |
+| persistent identity | with jumps, reset | 72 | 7.3% | 2.5% | 4.9% |
+| persistent identity | with jumps, by kind (default) | 79 | 12.6% | 3.3% | 9.3% |
+
+With the jumps and the default amounts a file holds a claim on 7.6% and 12.6%
+of the file-frames, against 23.4% and 18.0% with the store's own events.
+Whether that is caution or loss cannot be told without ground truth. What can
+be told, here and on the two clips above, is that the box of a saliency
+segment doubles or halves on a quarter to a third of the file-frames: it is
+not a stable object, and a belief bound to it has little to hold on to. That
+is the case for an object source (`docs/review-2026-12/ROADMAP.md`, step 3).
 
 ## Not done
 
 - A confirmatory run. It needs a prediction written first and a claimed block
   of seeds (`eval/README.md`, "Scene seeds").
+- The amounts come from coloured disks. On two real clips `size_jump` agrees
+  and `reidentification` is four times as often a change of object. No default
+  was moved for two clips; a profile for real video should set its own
+  amounts, and `event_counts` measures them wherever there is ground truth.
+- Four changes of object in ten have no signal, and the hazard was not set
+  from the count of them.
 - The belief in the system's own loop against ground truth: the replay uses
   the Python class, and `--attend` with a real recogniser was only counted,
   not scored.
-- The store does not report discontinuities (a file unseen for a frame, a
-  jump in size or position), which is what the inferred rule reads and where
-  more than half of the switches show. Whether they become events or raise
-  the hazard is open.
-- `event_relaxation: 1` treats every event alike. On the same tracks 15% of
-  the re-identifications (208 of 1355) and 20% of the duplicate folds (24 of
-  118) are switches, and 80% of the revivals by position (645 of 811), so the
-  relaxation should probably depend on the kind of event. Not tried.
 - `identification` still ranks the files that are not settled by their
   inspection count.
 - The live overlay shows the vote counter's label in both modes.

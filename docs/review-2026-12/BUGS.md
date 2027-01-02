@@ -177,8 +177,10 @@ describes the tracked object.
 [`docs/IDENTITY_CORE.md`](../IDENTITY_CORE.md)): a result that finds nothing is
 evidence, a belief fades, a tracking event reopens the file, and a result
 carries the version of the file it was asked for. The rows above describe the
-default, which is still the vote counter. What the first measurement found
-open: the store reports one change of a file's object in ten to one in five.
+default, which is still the vote counter. Still open after the first
+measurements: four changes of a file's object in ten come with no event, and
+on real video a saliency segment's box jumps on a quarter to a third of the
+file-frames.
 
 ## 5. Pipeline, features and CLI
 

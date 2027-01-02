@@ -328,20 +328,36 @@ class TestEventSources(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("ATTENTION_BINARY"), "needs the built binary (ATTENTION_BINARY)")
     def test_the_default_amounts_are_the_stores(self):
-        # The profile the harness derives, printed by the binary as it resolves it.
+        # The profile the harness derives, as the binary resolves it.
         with tempfile.TemporaryDirectory() as scratch:
             profile = rs.profile_with_events("configs/attend_identity.yaml", scratch)
-            printed = subprocess.run([os.environ["ATTENTION_BINARY"], "--attend", "/no/such/stream", "--config",
-                                      profile, "--print-config"], capture_output=True, text=True)
-        self.assertEqual(printed.returncode, 0, printed.stderr[-400:])
-        block = printed.stdout.split("    event_relaxation:\n", 1)[1]
-        amounts = {}
-        for line in block.split("\n"):
-            if not line.startswith("      "):
-                break
-            kind, value = line.strip().split(": ")
-            amounts[kind] = float(value)
+            amounts = rs.binary_relaxation(os.environ["ATTENTION_BINARY"], profile)
         self.assertEqual(amounts, rs.EVENT_RELAXATION)
+        self.assertEqual(tuple(amounts), rs.EVENT_KINDS)  # in the store's order
+
+    def test_a_binary_that_reports_other_kinds_is_not_run(self):
+        # A stand-in for a binary from before the box jumps: it prints four kinds.
+        with tempfile.TemporaryDirectory() as scratch:
+            old = os.path.join(scratch, "attention")
+            with open(old, "w") as handle:
+                handle.write("#!/bin/sh\nprintf '  belief:\\n    event_relaxation:\\n      merge: 1\\n"
+                             "      revival: 1\\n      reidentification: 1\\n      duplicate_fold: 1\\n'\n")
+            os.chmod(old, 0o755)
+            with self.assertRaises(ValueError) as stopped:
+                rs.run_attend(old, scratch, None, [], "object-ior", scratch)
+            self.assertIn("size_jump", str(stopped.exception))
+            self.assertFalse(os.path.exists(os.path.join(scratch, "trace_object-ior")))
+
+    def test_tracks_cached_with_other_kinds_of_event_are_made_again(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = os.path.join(scratch, "tracks.json")
+            current = dict(tracks(), event_kinds=list(rs.EVENT_KINDS))
+            for written, kept in ((current, True), (tracks(), False), (tracks(events=False), False),
+                                  (dict(current, event_kinds=list(rs.EVENT_KINDS[:4])), False)):
+                with open(path, "w") as handle:
+                    json.dump(written, handle)
+                self.assertEqual(rs.cached_tracks(path), written if kept else None)
+            self.assertIsNone(rs.cached_tracks(os.path.join(scratch, "absent.json")))
 
     def test_switches_are_counted_by_the_signal_that_saw_them(self):
         # File 1 covers object 0, then object 1 from frame 2 (a switch, with a
@@ -374,14 +390,6 @@ class TestEventSources(unittest.TestCase):
         self.assertEqual(wrong(20), 0.0)
         self.assertGreater(wrong(None), 0.0)
 
-    def test_tracks_cached_without_events_are_made_again(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "tracks.json")
-            self.assertIsNone(rs.cached_tracks(path))
-            for content, expected in ((tracks(events=False), None), (tracks(), tracks())):
-                with open(path, "w") as handle:
-                    json.dump(content, handle)
-                self.assertEqual(rs.cached_tracks(path), expected)
 
 
 class TestProfileWithEvents(unittest.TestCase):

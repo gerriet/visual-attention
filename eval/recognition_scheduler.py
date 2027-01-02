@@ -244,6 +244,22 @@ def profile_with_events(config, workdir):
     return path
 
 
+def binary_relaxation(binary, profile):
+    """{kind: amount} as `binary` resolves `profile`: the kinds of tracking
+    event it reports and how much its store forgets at each."""
+    printed = subprocess.run([binary, "--attend", "/no/such/stream", "--config", profile, "--print-config"],
+                             capture_output=True, text=True)
+    if printed.returncode != 0:
+        raise ValueError("%s --print-config: %s" % (binary, printed.stderr.strip()[-300:]))
+    amounts = {}
+    for line in printed.stdout.partition("    event_relaxation:\n")[2].split("\n"):
+        if not line.startswith("      "):
+            break
+        kind, _, value = line.strip().partition(": ")
+        amounts[kind] = float(value)
+    return amounts
+
+
 def run_attend(binary, frames_dir, config, flags, behavior, workdir, threads=2, events=True):
     """Run the C++ system on a frame directory and return its trace. With
     `events` False the profile is used as it is (for comparing the two)."""
@@ -251,7 +267,14 @@ def run_attend(binary, frames_dir, config, flags, behavior, workdir, threads=2, 
     cmd = [binary, "--attend", frames_dir, "--behavior", behavior, "--emit-trace", trace,
            "--output", os.path.join(workdir, "out_" + behavior)]
     if events:
-        cmd += ["--config", profile_with_events(config, workdir)]
+        profile = profile_with_events(config, workdir)
+        # A binary from before a kind existed would leave it out of the trace
+        # without a word, and the tracks would read as "no such event".
+        kinds = tuple(binary_relaxation(binary, profile))
+        if kinds != EVENT_KINDS:
+            raise ValueError("%s reports the tracking events (%s); this harness expects (%s). Build the binary "
+                             "from this checkout" % (binary, ", ".join(kinds) or "none", ", ".join(EVENT_KINDS)))
+        cmd += ["--config", profile]
     elif config:
         cmd += ["--config", os.path.join(REPO, config)]
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), OMP_WAIT_POLICY="passive")
@@ -263,17 +286,19 @@ def tracks_from_trace(size, trace, gt_frames, onset, n_ids):
     return {"size": list(size), "n_ids": n_ids, "onset": {str(k): v for k, v in onset.items()},
             "gt": {str(f): [[g, list(b)] for g, b in v] for f, v in gt_frames.items()},
             "files": {str(t["frame"]): t["files"] for t in trace},
-            "events": {str(t["frame"]): t["events"] for t in trace}, "frames": len(trace)}
+            "events": {str(t["frame"]): t["events"] for t in trace}, "event_kinds": list(EVENT_KINDS),
+            "frames": len(trace)}
 
 
 def cached_tracks(path):
     """The tracks cached at `path`, or None if there are none or they were
-    written before tracks carried tracking events."""
+    written when the store reported other kinds of tracking event than it does
+    now (none at all, or without the box jumps): such tracks are made again."""
     if not os.path.exists(path):
         return None
     with open(path) as handle:
         tr = json.load(handle)
-    return tr if "events" in tr else None
+    return tr if "events" in tr and tr.get("event_kinds") == list(EVENT_KINDS) else None
 
 
 def make_synthetic_tracks(binary, cell, seed, tracker, cache, behavior="object-ior"):

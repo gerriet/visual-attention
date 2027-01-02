@@ -122,9 +122,15 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
                      params.event_relaxation[static_cast<size_t>(kind)]);
         }
       }
-      else
+      else if (relaxation.IsScalar())
       {
         params.event_relaxation.fill(relaxation.as<double>());
+      }
+      else
+      {
+        throw std::runtime_error(
+            "attention_system.belief.event_relaxation: a number for every kind of event, "
+            "or a map by kind");
       }
     }
     const auto in_unit = [](double v, bool open) { return open ? v > 0.0 && v < 1.0 : v >= 0.0 && v <= 1.0; };

@@ -503,6 +503,8 @@ bool box_jump(const cv::Rect& before, const cv::Rect& after, const LabelBelief::
 
 void ObjectFileStore::continue_file(ObjectFile& file, const Cluster& cluster, int frame)
 {
+  // The last box as the store holds it: after displace(), so a camera motion
+  // that was compensated is no jump.
   const cv::Rect before = file.bbox;
   update_file(file, cluster, frame);
   TrackingEvent kind = TrackingEvent::SizeJump;
