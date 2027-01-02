@@ -132,10 +132,11 @@ git commit eval/seed_registry.json
   next free thousand.
 - **What `--confirmatory NAME` refuses:** a seed outside the claim, with the
   reason for each part (development, spent, another experiment's, not
-  claimed); a checkout with uncommitted changes to tracked files; a binary
-  built from a tree with uncommitted changes, or from a revision whose C++
-  sources differ from the checkout's. The revision in the outputs then
-  contains the claim and the code that ran. A refused run writes nothing.
+  claimed); a checkout with uncommitted changes to tracked files; a prediction
+  file that is not committed; a binary built from a tree with uncommitted
+  changes, or from a revision whose C++ sources differ from the checkout's.
+  The revision in the outputs then contains the claim, the prediction and the
+  code that ran. A refused run writes nothing.
 - **What a run records:** the `seed_registry` entry of its provenance: the
   blocks it asked for, the experiment, and for a confirmatory run the claim
   with its answers. The claim is also printed when the run starts.

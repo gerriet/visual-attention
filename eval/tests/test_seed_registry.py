@@ -129,8 +129,9 @@ class TestDecision(unittest.TestCase):
 
 class TestGuard(unittest.TestCase):
     def setUp(self):
-        patches = [mock.patch.dict(os.environ), mock.patch.object(seed_registry, "_binary_sources_changed",
-                                                                  lambda revision: False)]
+        patches = [mock.patch.dict(os.environ),
+                   mock.patch.object(seed_registry, "_binary_sources_changed", lambda revision: False),
+                   mock.patch.object(seed_registry, "_committed", lambda path: True)]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -186,6 +187,11 @@ class TestGuard(unittest.TestCase):
         with mock.patch.object(seed_registry, "_binary_sources_changed", lambda revision: True):
             self.assertIn("C++ sources differ", refused(clean_record(binary={"git": {"revision": "b" * 40,
                                                                                       "dirty": False}})))
+        # A prediction that is only on disk is in no revision: an untracked
+        # file leaves the checkout clean.
+        with mock.patch.object(seed_registry, "_committed", lambda path: False):
+            self.assertIn("the prediction %s, named by the claim, is not committed" % DESIGN["prediction"],
+                          refused(clean_record()))
         # The same seeds from a clean checkout without a binary argument pass.
         quiet(guard, clean_record(), [(5000, 30)], "open-one", registry=ledger())
 
@@ -201,6 +207,14 @@ class TestBinaryCheck(unittest.TestCase):
         # from a revision this checkout does not have cannot be vouched for.
         self.assertFalse(seed_registry._binary_sources_changed(head))
         self.assertTrue(seed_registry._binary_sources_changed("0" * 40))
+
+    def test_a_file_counts_as_committed_only_if_the_revision_has_it(self):
+        if not subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True).stdout.strip():
+            self.skipTest("not a git checkout")
+        self.assertTrue(seed_registry._committed("eval/seed_registry.json"))
+        self.assertFalse(seed_registry._committed("docs/no_such_prediction.md"))
+        with tempfile.NamedTemporaryFile(dir=os.path.join(REPO, "docs"), suffix=".md") as untracked:
+            self.assertFalse(seed_registry._committed(os.path.relpath(untracked.name, REPO)))
 
 
 class TestCommands(unittest.TestCase):
@@ -250,7 +264,7 @@ class TestCommands(unittest.TestCase):
         self.assertEqual((block["first"], block["last"], block["state"]), (7000, 7029, "reserved"))  # above 6029
         self.assertEqual(block["design"]["prediction"], "docs/PREDICTION.md")
         self.assertEqual(sorted(block["design"]), sorted(key for key, _ in seed_registry.DESIGN))
-        self.assertIn("Commit the ledger before the run", out)
+        self.assertIn("Commit the ledger and the prediction before the run", out)
         # From now on the block is the experiment's and nobody else's.
         registry = seed_registry.load(self.path)
         self.assertEqual(decide(registry, [[7000, 7029]], "new-one"), ([], []))

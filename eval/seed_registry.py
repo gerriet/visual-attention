@@ -267,6 +267,17 @@ def _binary_sources_changed(revision):
         return True
 
 
+def _committed(path):
+    """Is `path` (relative to the repository) a file of the revision checked
+    out? An untracked file is not: it leaves the checkout clean and is in no
+    revision, so the outputs of a run could not point to it."""
+    try:
+        done = subprocess.run(["git", "-C", REPO, "cat-file", "-e", "HEAD:%s" % path], capture_output=True)
+        return done.returncode == 0
+    except OSError:
+        return False
+
+
 def _checkout_problems(record):
     """Why this checkout and binary cannot carry a confirmatory run."""
     problems = []
@@ -312,6 +323,13 @@ def guard(record, scene_seeds=(), experiment=None, development=(), registry=None
         if not fresh and not tuning:
             problems.append("this invocation generates no scenes, and the registry checks scene seeds only")
         problems += _checkout_problems(record)
+        # The prediction has to be in the revision the outputs name. A claim is
+        # made with the file on disk; only the run can ask that it is committed.
+        for path in sorted({(claim.get("design") or {}).get("prediction") or ""
+                            for claim in open_claims(registry, experiment)} - {""}):
+            if not _committed(path):
+                problems.append("the prediction %s, named by the claim, is not committed at the current "
+                                "revision; commit it before the run" % path)
     refusals, unregistered = decide(registry, fresh, experiment)
     tuning_refusals, tuning_unregistered = decide(registry, tuning, None)
     problems += refusals + tuning_refusals
@@ -500,7 +518,8 @@ def command_claim(args, registry):
     print("claimed seeds %s for '%s' in %s" % (show(span), args.experiment, _relative(args.registry)))
     print("checked against %d scene and history file(s) under: %s" %
           (files, ", ".join(_relative(r) for r in roots) or "nothing (no results directory)"))
-    print("Commit the ledger before the run; then: <study> --confirmatory %s ... (seeds %d to %d)" %
+    print("Commit the ledger and the prediction before the run; then: <study> --confirmatory %s ... "
+          "(seeds %d to %d)" %
           (args.experiment, span[0], span[1]))
 
 
@@ -583,7 +602,8 @@ def main(argv=None):
 
     p = sub.add_parser("claim", help="reserve a fresh block for a confirmatory experiment",
                        description="Reserve a block that no run has used. Every design option is required; "
-                                   "\"n/a: <reason>\" is an answer. Commit the ledger afterwards, before the run.")
+                                   "\"n/a: <reason>\" is an answer. Commit the ledger and the prediction afterwards, "
+                                               "before the run.")
     p.add_argument("--experiment", required=True, metavar="NAME")
     p.add_argument("--first", type=int, default=None, help="first seed (default: the next free thousand)")
     p.add_argument("--count", type=int, required=True, help="number of seeds (at least %d)" % MIN_CONFIRMATORY_SEEDS)
