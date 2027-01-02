@@ -59,6 +59,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
+import seed_registry  # noqa: E402
 from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, create_backend  # noqa: E402
@@ -625,6 +626,7 @@ def main():
     ap.add_argument("--check", action="store_true", help=CHECK_HELP)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
@@ -641,7 +643,8 @@ def main():
         options["num_ctx"] = args.num_ctx
     backend = create_backend(args.backend, **options)
 
-    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
+    record = seed_registry.guard(provenance(args), [(args.seed0, args.seeds)], args.confirmatory)
+    record = guard_resume(args.out, record, args.resume, args.allow_mixed_resume)[-1]
     results_path = os.path.join(args.out, "results.json")
     records = []
     if args.resume and os.path.exists(results_path):

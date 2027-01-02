@@ -132,6 +132,12 @@ profile file passed, and what the binary's `--version` reports. With
 that wrote the results already there; `--allow-mixed-resume` continues and
 records the mix.
 
+A study on generated scenes also records, under `seed_registry`, which scene
+seeds the run used, what the ledger of seeds says about them, and, for a
+confirmatory run, the experiment and its claim as committed (`eval/README.md`,
+"Scene seeds"). A scene generated for a confirmatory experiment names it in
+its `gt.json` (`"experiment"`); other scenes have no such field.
+
 ## Scanpath format (`attention-scanpath/v1`)
 
 The AttentionSystem (M6) runs the second selection stage and a behavior over a

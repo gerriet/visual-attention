@@ -30,6 +30,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seed_registry  # noqa: E402
 from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 
@@ -185,13 +186,17 @@ def main():
     if not os.path.exists(args.binary):
         sys.exit("binary not found: %s (build first: cmake --build build)" % args.binary)
 
+    # The scenes are seeds 0 .. --seeds-1, development seeds: the study has no
+    # --seed0 and so no confirmatory run. The check still keeps it off a block
+    # that an experiment has reserved.
+    record = seed_registry.guard(provenance(args), [(0, args.seeds)])
     results = study(args)
     summary = summarize(results, args.frames)
     print(format_table(summary, args.frames))
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "summary.json"), "w") as fh:
-        json.dump({"config": vars(args), "provenance": guard_resume(args.out, provenance(args), False)[-1],
+        json.dump({"config": vars(args), "provenance": guard_resume(args.out, record, False)[-1],
                    "summary": summary, "raw": results}, fh, indent=2)
     print("summary: %s" % os.path.join(args.out, "summary.json"))
     if args.json:

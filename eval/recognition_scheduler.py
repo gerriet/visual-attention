@@ -54,6 +54,7 @@ from multiprocessing import Pool
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seed_registry  # noqa: E402
 from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
@@ -936,7 +937,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", default=os.path.join(REPO, "build", "attention"))
     ap.add_argument("--out", default=os.path.join(REPO, "results", "recognition_scheduler"))
-    ap.add_argument("--seed0", type=int, default=0, help="first scene seed (0-9 development; reported results use >= 6000)")
+    ap.add_argument("--seed0", type=int, default=0,
+                    help="first scene seed (the default block is development seeds; eval/seed_registry.json "
+                         "lists the blocks that are spent)")
     ap.add_argument("--seeds", type=int, default=10, help="seeds per synthetic cell")
     ap.add_argument("--trackers", default="strong,weak", help="comma-separated: strong, weak")
     ap.add_argument("--budgets", default=",".join(str(b) for b in BUDGETS))
@@ -952,6 +955,7 @@ def main():
                     help="print the markdown tables of a raw results file and write --figure")
     ap.add_argument("--figure", default=None, help="with --report: knowledge-vs-calls figure (png)")
     ap.add_argument("--check", action="store_true", help="tiny end-to-end smoke on one scene")
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
     cache = os.path.join(args.out, "tracks")
     if args.report:
@@ -971,7 +975,8 @@ def main():
     q0s = tuple(float(q) for q in args.q0.split(","))
     # Tracks are cached under <out>/tracks and reused by a later invocation: the
     # history is continued, and a binary that changed in between is recorded.
-    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
+    record = seed_registry.guard(provenance(args), [(args.seed0, args.seeds)], args.confirmatory)
+    record = guard_resume(args.out, record, resume=True, allow_mixed=True)[-1]
     tr = collect_synthetic(args.binary, cache, args.seed0, args.seeds, trackers, args.workers)
     results = run_study(tr, budgets, q0s, args.hazard, args.workers)
     summary = summarize(results, budgets, q0s)

@@ -1,0 +1,88 @@
+{
+  "schema": "seed-registry/v1",
+  "generator": "tools/make_dynamic_scene.py",
+  "blocks": [
+    {
+      "first": 0,
+      "last": 999,
+      "state": "development",
+      "used_by": "tuning, smoke tests and exploratory runs. Seeds 0-9 shaped every study; the block is wider so that exploratory work has room without touching the ledger"
+    },
+    {
+      "first": 1000,
+      "last": 1029,
+      "state": "spent",
+      "used_by": "H1, the confirmatory run of 2026-09-20 (three regimes)",
+      "doc": "docs/DYNAMIC_IOR_STUDY.md"
+    },
+    {
+      "first": 2000,
+      "last": 2029,
+      "state": "spent",
+      "used_by": "H1, the second confirmatory run, after the symmetry feature was ported",
+      "doc": "docs/DYNAMIC_IOR_STUDY.md"
+    },
+    {
+      "first": 3000,
+      "last": 3029,
+      "state": "spent",
+      "used_by": "H1 arms in the comparison of the two thesis profiles (text or code)",
+      "doc": "docs/replication/REPLICATION_DOSSIER.md"
+    },
+    {
+      "first": 4000,
+      "last": 4029,
+      "state": "spent",
+      "used_by": "H1 on the thesis's own chain and correspondence, 2026-09-21, both field sizes",
+      "doc": "docs/DYNAMIC_IOR_STUDY.md"
+    },
+    {
+      "first": 6000,
+      "last": 6029,
+      "state": "spent",
+      "used_by": "recognition scheduler pilot, four scene cells each (December 2026 review, exploratory)",
+      "doc": "docs/RECOGNITION_SCHEDULER_PILOT.md"
+    },
+    {
+      "first": 7000,
+      "last": 7029,
+      "state": "spent",
+      "used_by": "H1 robustness, 16 cells (December 2026 review, exploratory)",
+      "doc": "docs/H1_ROBUSTNESS.md"
+    },
+    {
+      "first": 9000,
+      "last": 9029,
+      "state": "spent",
+      "used_by": "H7 baselines, all cells (December 2026 review, exploratory)",
+      "doc": "docs/H7_BASELINES.md"
+    }
+  ],
+  "data": [
+    {
+      "name": "DAVIS 2017 validation, the 17 sequences with two or more objects",
+      "used_by": "the published DAVIS study and the H9 oracle",
+      "doc": "docs/H9_ORACLE.md"
+    },
+    {
+      "name": "DAVIS 2017 train, the 32 sequences with two or more objects",
+      "used_by": "H9 oracle, secondary analysis",
+      "doc": "docs/H9_ORACLE.md"
+    },
+    {
+      "name": "MIT1003, all 1003 stimuli",
+      "used_by": "H4 and its rescoring",
+      "doc": "docs/H4_CENTRE_BIAS.md"
+    },
+    {
+      "name": "MOT15 train (six sequences) and vtest.avi",
+      "used_by": "H2 controls; development data",
+      "doc": "docs/H2_CONTROLS_REDONE.md"
+    },
+    {
+      "name": "ten clips from CAVIAR, changedetection.net and Terravic",
+      "used_by": "real-footage check of the fixed-scale fusion; development data",
+      "doc": "docs/FIXED_SCALE_FUSION.md"
+    }
+  ]
+}

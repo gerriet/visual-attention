@@ -85,6 +85,82 @@ are separate commands), `dynamic_ior_robustness.py` (scores cached per scene,
 They do not stop on a changed binary or profile. They print a note and record
 the change as `mixed_resume`.
 
+## Scene seeds: what is spent, and how a confirmatory run gets fresh ones
+
+Every synthetic scene comes from `tools/make_dynamic_scene.py`, and a scene is
+its seed. The bar for a confirmatory result asks for fresh seeds, touched once
+(`docs/HYPOTHESIS_CLOSURE_PLAN.md`). `seed_registry.py` checks that.
+
+The ledger is `seed_registry.json`, a tracked file. `eval/seed_registry.py`
+prints it. A block of seeds is in one of three states:
+
+| State | Meaning | An exploratory run | A confirmatory run |
+|---|---|---|---|
+| `development` | Free for tuning and smoke tests (0 to 999) | runs | refused |
+| `spent` | A run has used them and its results were looked at | runs | refused |
+| `reserved` | Claimed by a confirmatory experiment that is not closed | refused | runs, if it is that experiment |
+| in no block | Nobody has recorded a use | runs, with a note | refused |
+
+A confirmatory experiment takes three steps. The first and the last change the
+ledger and are commits:
+
+```bash
+# 1. Claim a block nothing has used. Every answer is required; "n/a: <reason>" is an answer.
+eval/seed_registry.py claim --experiment h1-rerun --count 30 \
+    --purpose "object-based against space-based inhibition, three regimes" \
+    --prediction docs/H1_RERUN.md \
+    --chance-floor "random object at the same number of fixations" \
+    --baseline "spatial tag, radius tuned on development seeds" \
+    --oracle "stalest-first on the ground truth" \
+    --cost "n/a: no claim about compute" \
+    --identity "n/a: the measure does not read identity"
+git commit eval/seed_registry.json docs/H1_RERUN.md
+
+# 2. Run. The study accepts only the seeds of that claim.
+eval/dynamic_ior.py --regime all --seeds 30 --seed0 10000 --confirmatory h1-rerun --out results/h1_rerun
+
+# 3. Close: the block is spent, the write-up is named.
+eval/seed_registry.py close --experiment h1-rerun --doc docs/H1_RERUN.md
+git commit eval/seed_registry.json
+```
+
+- **What `claim` refuses:** a block that overlaps any block of the ledger; a
+  block whose seeds appear in local outputs (every scene's `gt.json` carries
+  its seed, and a study's `provenance.json` the blocks it asked for; `claim`
+  reads `results/` and any `--results DIR`); fewer than 20 seeds; a prediction
+  file that does not exist; a missing answer. Without `--first` it takes the
+  next free thousand.
+- **What `--confirmatory NAME` refuses:** a seed outside the claim, with the
+  reason for each part (development, spent, another experiment's, not
+  claimed); a checkout with uncommitted changes to tracked files; a binary
+  built from a tree with uncommitted changes, or from a revision whose C++
+  sources differ from the checkout's. The revision in the outputs then
+  contains the claim and the code that ran. A refused run writes nothing.
+- **What a run records:** the `seed_registry` entry of its provenance: the
+  blocks it asked for, the experiment, and for a confirmatory run the claim
+  with its answers. The claim is also printed when the run starts.
+- **The generator applies the same rule to every scene**, for scripts that do
+  not go through a study: a reserved seed is generated only with
+  `--experiment NAME` (the studies pass it in `$ATTENTION_EXPERIMENT`), and the
+  scene's `gt.json` then names the experiment.
+- **After an exploratory run on seeds in no block**, record them:
+  `eval/seed_registry.py spend --first 8000 --count 10 --used-by "what ran"`.
+  `eval/seed_registry.py scan results/` lists the seeds that outputs name and
+  exits with status 1 if some are in no block.
+
+The studies with `--confirmatory`: `dynamic_ior.py`,
+`dynamic_ior_robustness.py`, `h7_baselines.py`, `recognition_scheduler.py`,
+`vlm_video.py`. `priority_search.py` always runs development seeds.
+
+What the registry does not do:
+
+- It covers generated scenes. The data sets that studies have used are listed
+  in the same file and are not checked by any program.
+- It does not know what was looked at. A second confirmatory run of an open
+  experiment is accepted, because an experiment may be several invocations.
+  Closing it ends that.
+- The ledger is a text file. It stops accidents, not intent.
+
 ## Modules
 
 - `attention_eval.io` — load interchange results (JSON + 16-bit PNG map)
@@ -122,5 +198,7 @@ the change as `mixed_resume`.
 - `study_common.py` — shared study helpers (bootstrap CIs)
 - `run_provenance.py` — what a study records about itself, and the check on
   `--resume`
+- `seed_registry.py`, `seed_registry.json` — the ledger of scene seeds and the
+  check behind `--confirmatory`
 
 Run the tests: `cd eval && .venv/bin/python -m unittest discover -s tests`
