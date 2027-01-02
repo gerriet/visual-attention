@@ -224,10 +224,24 @@ of `q0` and both trackers (24 cells):
    often than with the inferred rule in all 24 cells (+0.014 to +0.102) and
    knows more in 22 (in one the two are equal, in one it knows less).
 
-The reading of point 3 is an inference, not a measurement: the inferred rule
-fires on about 7% of file-frames where the store reports nothing, a file that
-is unseen for a frame or whose box jumps while the store's bookkeeping of it
-does not change. If a file moves to another object there, no event says so.
+**Why the store's events carry so little**, counted on the same tracks
+against ground truth. A switch is a file-frame on which the object a file
+covers is another than the last one it covered:
+
+| tracker | file-frames | switches | with a store event | with an inferred flag | with neither | store events that are switches | inferred flags that are switches |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| persistent identity | 30146 | 2211 (7.3%) | 10.5% | 56.5% | 43.1% | 232 of 1473 (15.8%) | 1249 of 3598 (34.7%) |
+| position only | 30153 | 2881 (9.6%) | 22.4% | 63.7% | 36.3% | 645 of 811 (79.5%) | 1834 of 3117 (58.8%) |
+
+The store reports one switch in ten (persistent identity) to one in five
+(position only): a file mostly moves to another object without any change in
+the store's bookkeeping. And with persistent identity five of six store events
+are no switch at all, because a re-identification that works brings the file
+back to its object; forgetting at those costs knowledge and removes no error.
+The inferred rule sees more than half of the switches and is right in a third
+to three fifths of its flags. Four in ten switches have neither signal, and
+only the hazard covers them.
+
 The pilot's conclusion that a real event "should help at least as much" as the
 inferred one (`docs/RECOGNITION_SCHEDULER_PILOT.md`, conclusion 3) is not
 supported on these scenes.
@@ -240,9 +254,13 @@ supported on these scenes.
   the Python class, and `--attend` with a real recogniser was only counted,
   not scored.
 - The store does not report discontinuities (a file unseen for a frame, a
-  jump in size or position). Point 3 above says that is where most of the
-  wrong beliefs come from; whether they become events or raise the hazard is
-  open, and the default `event_relaxation: 1` should be judged after that.
+  jump in size or position), which is what the inferred rule reads and where
+  more than half of the switches show. Whether they become events or raise
+  the hazard is open.
+- `event_relaxation: 1` treats every event alike. On the same tracks 15% of
+  the re-identifications (208 of 1355) and 20% of the duplicate folds (24 of
+  118) are switches, and 80% of the revivals by position (645 of 811), so the
+  relaxation should probably depend on the kind of event. Not tried.
 - `identification` still ranks the files that are not settled by their
   inspection count.
 - The live overlay shows the vote counter's label in both modes.
