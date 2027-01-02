@@ -132,6 +132,12 @@ profile file passed, and what the binary's `--version` reports. With
 that wrote the results already there; `--allow-mixed-resume` continues and
 records the mix.
 
+A study on generated scenes also records, under `seed_registry`, which scene
+seeds the run used, what the ledger of seeds says about them, and, for a
+confirmatory run, the experiment and its claim as committed (`eval/README.md`,
+"Scene seeds"). A scene generated for a confirmatory experiment names it in
+its `gt.json` (`"experiment"`); other scenes have no such field.
+
 ## Scanpath format (`attention-scanpath/v1`)
 
 The AttentionSystem (M6) runs the second selection stage and a behavior over a
@@ -237,3 +243,58 @@ three optional additions appear; consumers that don't know them ignore them:
   decode and per-frame callbacks are excluded from every arm. Each
   annotation of a gated run also carries `roi: [x, y, w, h]`, the region
   handed to the processor.
+
+### Belief extensions (additive — only present with `belief.model: posterior`)
+
+A profile that sets `attention_system.belief.model: posterior`
+(`configs/attend_belief.yaml`, docs/IDENTITY_CORE.md) keeps a probability for
+each label on every object file. The fields below then appear; with the vote
+counter, which is the default, none of them is written and the files are
+unchanged.
+
+In the scanpath file, each entry of `objects`:
+
+```json
+  { "label": 97, ..., "labels": {"best": "person", ...},
+    "version": 0,
+    "belief": {"claim": "person", "probability": 0.977, "none": 0.023} }
+```
+
+In a trace, each `frame_NNNN/state.json`:
+
+```json
+  "events": [ {"kind": "revival", "label": 4},
+              {"kind": "duplicate_fold", "label": 7, "other": 12} ],
+  "objects": [
+    { "label": 30, ..., "version": 2,
+      "belief": {"claim": "person", "p": {"person": 0.976}, "none": 0.024,
+                 "unseen": 0, "observations": 1} }
+  ]
+```
+
+- **`belief.claim`** is the label whose probability is at least
+  `belief.claim` of the profile, or `null`. The scanpath gives its
+  `probability`; the trace gives `p`, the probability of every label
+  recognition has returned for the file since its belief last stood at the
+  prior, and `observations`, the number of results taken in since then.
+- **`belief.none`** is the probability that the file is on no object, and
+  **`belief.unseen`** the probability of all labels of the vocabulary that were
+  not returned, together. `p`, `none` and `unseen` sum to 1.
+- **`events`**: what happened to a file's identity on the frame. `kind` is one
+  of `merge`, `revival`, `reidentification`, `duplicate_fold`, `size_jump`,
+  `position_jump` (docs/IDENTITY_CORE.md, "Tracking events"); `label` is the
+  file, `other` the second file of a merge or fold. A file can have several
+  events on a frame, and an event can name a file that a fold of the same
+  frame removed: it is then in no `objects` list.
+- **`version`** counts the file's tracking events. A recognition request is
+  made for one version of a file; each entry of `annotations` for an object
+  file carries that `version` too.
+- **`events`** lists what the tracker did to file identities on this frame:
+  `revival` (an inactive file was taken up again by position or features),
+  `reidentification` (the same, by appearance, under persistent identity),
+  `duplicate_fold` (file `other` was folded into `label`), `merge` (thesis
+  rule: `label` is a new file made of two, one entry per predecessor in
+  `other`; or `label` is a predecessor that continues after a merge, and
+  `other` the merged file it replaces). The list is empty on most frames.
+  `labels` (the vote counts) is written as before, so that the two can be
+  compared on one run.

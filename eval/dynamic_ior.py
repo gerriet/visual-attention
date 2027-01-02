@@ -60,6 +60,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seed_registry  # noqa: E402
 from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
@@ -406,7 +407,8 @@ def main():
                     help="the study: generate --seeds scenes of this regime and run every arm on each")
     ap.add_argument("--seeds", type=int, default=10, help="scenes per regime (study mode)")
     ap.add_argument("--seed0", type=int, default=0,
-                    help="first scene seed; 0-9 are development seeds, confirmatory runs use 1000+")
+                    help="first scene seed; the default block is development seeds, a confirmatory run uses a "
+                         "block claimed in eval/seed_registry.json (--confirmatory)")
     ap.add_argument("--chain-config", default=CHAIN_CONFIG,
                     help="profile of the chain:* arms (default: %(default)s)")
     ap.add_argument("--arms", default=",".join(STUDY_ARMS), help="study arms, comma-separated")
@@ -440,12 +442,16 @@ def main():
                     help="fold appearance (region colour) into correspondence (holds identity through crossings)")
     ap.add_argument("--json", action="store_true", help="also print the raw metrics as JSON")
     ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
         sys.exit("binary not found: %s (build first: cmake --build build)" % args.binary)
     CHAIN_OVERRIDE[0] = os.path.abspath(args.chain_config)
-    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
+    # Only the study mode generates scenes; --davis and --scene read what exists.
+    scene_seeds = [(args.seed0, args.seeds)] if args.regime and not args.davis else []
+    record = seed_registry.guard(provenance(args), scene_seeds, args.confirmatory)
+    record = guard_resume(args.out, record, args.resume, args.allow_mixed_resume)[-1]
     if args.davis:
         arms = [a.strip() for a in args.arms.split(",")]
         unknown = [a for a in arms if a not in STUDY_ARMS]

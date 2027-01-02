@@ -170,6 +170,14 @@ class IorBehavior : public Behavior
  * what inhibits. Pair with recognition processors (they cast the label votes);
  * without them every object stays unknown and the behavior degenerates to
  * least-inspected-first coverage.
+ *
+ * With Params::belief enabled the behavior reads the file's label posterior
+ * instead of its vote counts: a file is settled while its belief claims a
+ * label, or claims that there is no object. Both wear off (the belief relaxes
+ * toward the prior, and a tracking event relaxes it at once), so a settled
+ * file comes back to be looked at, which a vote count never asks for.
+ * confidence, min_votes and max_inspections are then not read: a file that
+ * yields nothing settles as "no object" through the evidence itself.
  */
 class Identification : public Behavior
 {
@@ -180,6 +188,9 @@ class Identification : public Behavior
     int min_votes = 2;       // votes needed before a label is trusted
     int max_inspections = 6; // stop chasing an unlabelable object after this
     int dwell_frames = 3;    // focus dwell, as in Exploration
+    // The store's belief parameters (AttentionSystem copies them here), so
+    // that "settled" means the same to the behavior and to the outputs.
+    LabelBelief::Params belief;
   };
 
   Identification() : Identification(Params{}) {}

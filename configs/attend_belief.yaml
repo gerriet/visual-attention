@@ -1,0 +1,85 @@
+# Modern track (docs/adr/0005): configs/attend.yaml with the label posterior in
+# place of the vote counter (docs/IDENTITY_CORE.md), and the identification
+# behavior, which is what reads it.
+#
+# An object file then holds a probability for each label recognition has
+# returned and for "no object here", instead of vote counts:
+#   - a result of low confidence counts against its own label;
+#   - an inspection that finds nothing is evidence;
+#   - the belief wears off (hazard per frame), and a tracking event (merge,
+#     revival, re-identification, duplicate fold) makes the file forget, so
+#     the identification behavior comes back to it.
+#
+# Opt-in: no other profile sets `belief`, and without the key nothing changes.
+# miss_rate, hazard and claim are those of the scheduler pilot
+# (docs/RECOGNITION_SCHEDULER_PILOT.md), fixed there on development seeds of
+# synthetic scenes. vocabulary and null_prior describe the recogniser in use
+# and are set here for a detector of one class; they are not tuned.
+#
+#   ./attention --attend <dir|video> --config configs/attend_belief.yaml \
+#       --processors hog-person --emit-trace results/trace
+
+pipeline:
+  fusion: weighted-sum
+  # The second stage segments the fused saliency itself: the first stage
+  # selects nothing (docs/FIXES_2026-12.md, under SYS-1).
+  selection: none
+
+features:
+  # Stage 1 as in configs/attend.yaml
+  color-munsell:
+    weight: 1.0
+    params:
+      exclusivity: 1.1
+  color:
+    enabled: false
+  eccentricity:
+    weight: 1.0
+    params:
+      exclusivity: 1.1
+  symmetry:
+    weight: 1.0
+  onset:
+    weight: 1.0
+  intensity:
+    enabled: false
+  orientation:
+    enabled: false
+
+attention_system:
+  behavior: identification
+  belief:
+    model: posterior
+    # How many labels the processors in use can return: 1 for a detector of one
+    # class (hog-person, face), the label count of a classifier otherwise.
+    vocabulary: 1
+    # How likely a file is on nothing the processors know. The pilot's scenes
+    # have an object under every file (0.1). Most salient regions of a video
+    # are not people, and with one label the prior of that label,
+    # 1 - null_prior, has to stay below `claim`.
+    null_prior: 0.5
+    miss_rate: 0.1
+    hazard: 0.02
+    claim: 0.7
+    reliability: 1.0
+    # A file that stays on a cluster whose box is no continuation of its last
+    # one is a tracking event: the area changed by more than size_jump either
+    # way, or the centre moved by more than position_jump longer box sides.
+    # 0 turns a check off.
+    size_jump: 2.0
+    position_jump: 1.5
+    # How much a file forgets at a tracking event, by kind: the share of such
+    # events that were a change of object on the development scenes of the
+    # scheduler pilot (docs/IDENTITY_CORE.md). One number in place of the map
+    # sets every kind; 1 forgets everything, 0 ignores the events.
+    event_relaxation:
+      merge: 1.0
+      revival: 0.8
+      reidentification: 0.15
+      duplicate_fold: 0.2
+      size_jump: 0.5
+      position_jump: 0.9
+
+output:
+  output_dir: "results/"
+  display: false

@@ -44,7 +44,9 @@ a local open-weights VLM (qwen3.8:27b) — free, reproducible, and its real toke
 count comes back with every answer; `--backend claude` swaps in Claude. The
 `mock` backend answers correctly iff the target is delivered at usable
 resolution, so the harness is testable end to end without any model (the CI
-smoke runs on it); on V*Bench it becomes a model-free legibility oracle.
+smoke runs on it); on V*Bench it becomes a model-free legibility oracle. It
+judges delivery from the records of the images (region and scale), not from
+their pixels; --check compares the pixels with the source.
 
 Where targets are annotated (V*Bench ships boxes), each row also records per
 arm whether the targets were delivered legibly, whether a *crop* covered them
@@ -280,6 +282,78 @@ def _intersects(a, b):
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
+# How far a resampled view may be from a Lanczos rendering of the region it is
+# recorded as showing: mean absolute difference per channel, on 0..255.
+# Measured on the synthetic scenes (2027-01): another resampling filter stays
+# below 0.7 over a whole view, the neighbouring video frame is at 3.5 and a
+# black image at 30. Inside a small high-contrast region another filter can
+# exceed this, so a change of filter in the harness needs the reference here
+# changed with it. A view that was not resampled has to match exactly.
+RESAMPLED_TOLERANCE = 2.0
+
+
+def view_error(view, native, box=None):
+    """How far the pixels of `view` are from what its record says they show.
+
+    A view records a region of the native image (`source_box`) and a scale.
+    Everything the harness decides about a view (was the target delivered, what
+    does it cost, what the mock answers) is computed from that record and never
+    from the image, so an image that is black, cut from another place or taken
+    from another frame changes no number. This is the comparison that looks:
+    the mean absolute difference, per channel on 0..255, between the view's
+    image and the recorded region of `native` brought to the view's size. With
+    `box` (native coordinates) only that part of the view is compared.
+
+    Returns 0.0 for an exact cut-out, and infinity when the image's size
+    contradicts the recorded scale or `box` lies outside the view.
+    """
+    from PIL import ImageChops, ImageStat
+    Image = _pil()
+    image = view["image"]
+    x0, y0, x1, y1 = (int(round(v)) for v in view["source_box"])
+    if x1 <= x0 or y1 <= y0:
+        return float("inf")
+    expected = (max(1, round((x1 - x0) * view["scale"])), max(1, round((y1 - y0) * view["scale"])))
+    if abs(image.width - expected[0]) > 1 or abs(image.height - expected[1]) > 1:
+        return float("inf")
+    reference = native.crop((x0, y0, x1, y1))
+    if reference.size != image.size:
+        reference = reference.resize(image.size, Image.LANCZOS)
+    if box is not None:
+        fx, fy = image.width / (x1 - x0), image.height / (y1 - y0)
+        part = (max(0, math.floor((box[0] - x0) * fx)), max(0, math.floor((box[1] - y0) * fy)),
+                min(image.width, math.ceil((box[2] - x0) * fx)), min(image.height, math.ceil((box[3] - y0) * fy)))
+        if part[2] <= part[0] or part[3] <= part[1]:
+            return float("inf")
+        image, reference = image.crop(part), reference.crop(part)
+    bands = ImageStat.Stat(ImageChops.difference(image.convert("RGB"), reference.convert("RGB"))).mean
+    return sum(bands) / len(bands)
+
+
+def view_shows_source(view, native, box=None):
+    """Do the pixels of `view` show the region of `native` it is recorded as
+    showing (within `box`, if given)? Exactly, for a view at native
+    resolution; within RESAMPLED_TOLERANCE for a resampled one."""
+    x0, y0, x1, y1 = (int(round(v)) for v in view["source_box"])
+    resampled = view["image"].size != (x1 - x0, y1 - y0)
+    return view_error(view, native, box) <= (RESAMPLED_TOLERANCE if resampled else 0.0)
+
+
+def target_shown(views, native, target_boxes, min_target_px, overlap=0.6):
+    """`target_visible` with the pixels looked at: every target box has a view
+    that the legibility rule accepts and whose pixels at that box are the
+    native image's. None without boxes.
+
+    It does not say that anything can be read at that size: the size threshold
+    is still the rule's. It says that where the rule reports a delivery, the
+    image sent does contain the target."""
+    if not target_boxes:
+        return None
+    return all(any(_box_visible([v], box, min_target_px, overlap) and view_shows_source(v, native, box)
+                   for v in views)
+               for box in target_boxes)
+
+
 def resized(image, long_side):
     Image = _pil()
     w, h = image.size
@@ -440,6 +514,11 @@ def run_item(backend, image, fixations, item, params):
         # cover them? Separates "attention missed" from "the VLM misread".
         if boxes and name.startswith("fovea"):
             rows[name]["crop_hit"] = target_visible(views[1:], boxes, 0)
+        if params.get("verify_pixels"):
+            # --check: the images themselves against the source, not only their
+            # records against each other.
+            rows[name]["unfaithful_views"] = sum(1 for v in views if not view_shows_source(v, image))
+            rows[name]["target_shown"] = target_shown(views, image, boxes, params["min_target_px"])
     rows["item"] = {
         "question_id": item.get("question_id"),
         "category": item.get("category"),
@@ -530,6 +609,32 @@ def summarize(results):
     return summary
 
 
+def delivery_failures(results):
+    """What the pixel comparison of --check finds wrong, as messages; empty
+    when every image shows what its record says.
+
+    Two things per arm: each image sent is the recorded region of the source
+    image, and an arm that delivers the targets by the legibility rule
+    (`target_visible`) also shows them (`target_shown`). Rows scored without
+    the comparison count as failures, so that a check cannot pass by not
+    having looked."""
+    failures = []
+    for row in results:
+        for arm in ARMS:
+            if arm not in row:
+                continue
+            unfaithful = row[arm].get("unfaithful_views")
+            if unfaithful is None:
+                failures.append("the images of the %s arm were not compared with the source image" % arm)
+            elif unfaithful:
+                failures.append("%d image(s) of the %s arm do not show the region they are recorded as showing"
+                                % (unfaithful, arm))
+            if row[arm].get("target_visible") and row[arm].get("target_shown") is not True:
+                failures.append("the %s arm delivers the target by the legibility rule, but its pixels "
+                                "do not show it" % arm)
+    return failures
+
+
 def _rank_summary(ranks):
     return {
         "n": len(ranks),
@@ -615,7 +720,12 @@ def main():
                     help="continue a killed dataset run: keep the rows in --out/results.json and skip "
                          "their items (use the same settings)")
     ap.add_argument("--check", action="store_true",
-                    help="with --demo: exit non-zero unless fovea beats the token-matched uniform arm")
+                    help="with --demo: exit non-zero unless (a) by the legibility rule (--min-target-px) the "
+                         "fovea arm delivers the target and the token-matched uniform arm and random crops do "
+                         "not, and the opt-in arms' crops land on it, and (b) every image sent shows, in its "
+                         "pixels, the region of the source image it is recorded as showing, the target "
+                         "included. A plumbing check: (a) is the rule the mock answers by, compared with "
+                         "itself, and whether a model can read a target at a given size is not tested")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
     args = ap.parse_args()
@@ -637,6 +747,9 @@ def main():
         "top_down_weight": args.top_down_weight, "ground_side": args.ground_side,
         "binary": args.binary, "config": args.config,
         "proc_max_side": args.proc_max_side,
+        # The comparison resamples the source image once per resampled view;
+        # on an 8K image that is too slow to do for every item of a dataset.
+        "verify_pixels": args.check,
     }
 
     results = []
@@ -726,6 +839,13 @@ def main():
         for arm in ("fovea-oracle", "fovea-td"):
             if arm in summary and summary[arm].get("crop_hit_rate") != 1.0:
                 sys.exit("check failed: the %s crops missed the demo target" % arm)
+        # Everything above follows from the views' records (where a crop sits,
+        # at what scale), which is also all the mock sees. This looks at the
+        # images: a crop that is black or cut from the wrong place would pass
+        # every line above.
+        failures = delivery_failures(results)
+        if failures:
+            sys.exit("check failed: " + "; ".join(failures))
 
     print("summary: %s" % os.path.join(args.out, "summary.json"))
 

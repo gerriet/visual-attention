@@ -18,6 +18,17 @@ What is no longer here:
 - The cause behind it, keys that a mode accepts and ignores: since January
   2027 a mode refuses them ([`docs/FIXES_2026-12.md`](../FIXES_2026-12.md),
   under SYS-1). Section 3 has what that rule leaves out.
+- Outputs that did not say what produced them (CORE-7) and a `--resume` that
+  mixed versions (EVAL-12): every output carries its provenance, and a resumed
+  study stops on a changed binary or profile
+  ([`docs/INTERCHANGE_FORMAT.md`](../INTERCHANGE_FORMAT.md), "Provenance";
+  [`eval/README.md`](../../eval/README.md)). Section 3 has what is left.
+- Development seeds as the default of a confirmatory run (part of EVAL-7): a
+  run with `--confirmatory` takes only seeds of a committed claim
+  ([`eval/README.md`](../../eval/README.md), "Scene seeds").
+- Most of the tests that could not fail: repaired
+  ([`docs/FIXES_2026-12.md`](../FIXES_2026-12.md), "Since (2027-01)"). Section
+  6 has what they still do not cover.
 
 Each finding says how it was established: **run** (reproduced by running the
 code), **read** (established by reading; the failing scenario was not
@@ -52,15 +63,13 @@ is no random or centre floor, although faces are central. The human number uses
 all fixations of a 3 s trial against 10 model fixations. Fix: independent face
 boxes, plus a random and a centre baseline scored against the same boxes.
 
-### H7: unequal budgets, unpaired statistics, development seeds (EVAL-7, read ✓)
+### H7: unequal budgets and unpaired statistics (EVAL-7, read ✓)
 
 - The uniform-frames budget is computed from the nominal K. The crop arms send
   at most K crops and stop early when nothing new is found, with no padding. The
   headline compares unequal token budgets.
 - The confidence interval resamples questions (six per scene, clustered),
   unpaired per arm. No VLM study uses `paired_bootstrap`.
-- `--seed0` defaults to 0, the development seeds; nothing guards a confirmatory
-  run.
 - `location_picks` never forgets, so the location-keyed baseline is weaker than
   any spatial memory one would build on purpose.
 
@@ -89,9 +98,8 @@ itself is as described.
 | EVAL-11 | The default modes of `eval/gated_recognition.py` (`--video`, `--davis`) count detector pixels and milliseconds only | There the attention pipeline is charged nothing. The `--controls` mode splits the time into detector and controller | read ✓ |
 | EVAL-5 | `thesis-stoch-best` picks the best of ten samples by the test metric against the same observers | An oracle-selected arm printed as a peer; can exceed the ceiling by construction | read ✓ |
 | EVAL-9 | The COCO human baseline bootstraps subject × trial as independent | Interval too narrow | read |
-| EVAL-12 | `--resume` keys rows by id with no config or binary hash, in several scripts | A resumed run silently mixes versions | read ✓ |
-| CORE-7 (rest) | The result JSON records neither selection parameters, the priority section nor the seed | A result cannot be traced to its configuration | read |
 | EVAL-6 (rest) | `eval/datasets/vstar.py` does not shuffle the answer options (the HR-Bench adapter does); the `vlm_video*.py` scripts do not store the raw reply | A model's preference for the first option is not averaged out: always answering A scores 37% on V\*Bench (71 of 191 items). Earlier runs cannot be re-audited | read ✓ |
+| — | `tools/make_dynamic_scene.py` draws all codes after all disks, so the code of a disk that another disk covers is written on the covering disk. The ground truth calls the covered disk visible and the legibility rule counts its code as delivered | "Delivered" and oracle figures of the tagged-scene studies count codes that are not on their disk: 4 of the oracle's 180 on seeds 0 to 29 at the default geometry. Which published seeds are affected was not checked. `vlm_video.py --check` fails on such a scene and names it | run |
 
 ## 2. Normalisation: what the opt-in fusion leaves open (CORE-1, FEAT-2, FEAT-3)
 
@@ -156,11 +164,23 @@ object files. This is the least robust part of the code.
 | SYS-7 | Proto-objects copy the parent cluster's features and saliency | Two touching objects get identical feature vectors; the thesis correspondence cannot tell them apart. Also recomputes a full-frame colour distance per cluster | read |
 | ARCH-5 (rest) | `feature_distance` returns 0.0 when two feature vectors differ in length, and the applicable feature set changes between frame 0 and frame 1. `object_files.features_by_name` removes this and is off by default | With the key off, the thesis rule's feature criterion is vacuous at frame 1. Only profiles with `correspondence: thesis` reach it: the two frozen field profiles, which keep the old behaviour on purpose, and `configs/demo_stereo.yaml`, where the key is on | run |
 | SYS-2 (rest) | After an unresolved merge the new file gets a copy of both predecessors' votes and the predecessors keep theirs | If one is revived later its evidence exists twice. Moot with a label posterior ([OPPORTUNITIES.md](OPPORTUNITIES.md), step 1) | read |
+| — | `hog-person` confidences depend on the number of threads | The same binary gives other confidences with the default thread count than with two (1 of 16 annotations differed in one comparison); at one thread two binaries agreed. Two runs can only be compared at one thread. Cause not looked for | run |
+| — | `AttentionSystem::apply_config_yaml` changes the configuration it is given while it reads, and leaves those changes when it then refuses a key | Nothing in the binaries (a refusal ends the run). A caller that catches the error and goes on holds a half-applied configuration; `tests/test_belief.cpp` works around it | read |
 
 Design consequences are in [ARCHITECTURE.md](ARCHITECTURE.md): there is no
 identity slot beyond a three-float mean colour, verdicts bind to a label by
 integer with no version, and nothing detects that a recognised label no longer
 describes the tracked object.
+
+*Since (2027-01):* a label posterior is there as an opt-in
+(`attention_system.belief.model: posterior`,
+[`docs/IDENTITY_CORE.md`](../IDENTITY_CORE.md)): a result that finds nothing is
+evidence, a belief fades, a tracking event reopens the file, and a result
+carries the version of the file it was asked for. The rows above describe the
+default, which is still the vote counter. Still open after the first
+measurements: four changes of a file's object in ten come with no event, and
+on real video a saliency segment's box jumps on a quarter to a third of the
+file-frames.
 
 ## 5. Pipeline, features and CLI
 
@@ -179,21 +199,30 @@ describes the tracked object.
 Minor items (SYS-8 to SYS-10, CORE-11 to CORE-17, FEAT-5 to FEAT-14, EVAL-13 to
 EVAL-17) are in the appendix notes.
 
-## 6. Tests that cannot fail
+## 6. What the repaired tests still do not cover
 
-The suite passes. Several tests would pass with the feature broken:
+The tests this section listed were repaired in January 2027
+([`docs/FIXES_2026-12.md`](../FIXES_2026-12.md), "Since (2027-01)"). Left:
 
-- `test_kalman_mot.cpp` "follows a moving blob" accepts ±12 px on a blob of
-  radius 12: the raw detection passes with no filter at all.
-- `test_normalization` feeds the selector an unnormalised map directly, so the
-  "near-empty frame is rejected" property passes in the test and fails in the
-  pipeline (section 2).
-- `vlm_video.py --check` and `vlm_frontend.py --demo --check` validate the mock
-  against the legibility rule the mock itself implements.
-- The LiveDemonstrator test asserts `annotations().size() <= processors.size()`,
-  which an empty list satisfies.
-- Characterization goldens cover only the default profile on two small images.
-  Nothing protects the modern-track interaction of processors, behaviour and
-  label memory.
-- No test for the first-fixation handling of MIT1003 or for the tune/confirm
-  split of `top_down_weights.py`.
+- **The self-checks of the language-model studies are still partly circular.**
+  That the budget-matched frames cannot deliver a code, and that the fovea arm
+  beats the uniform one, is the legibility rule compared with itself: nothing
+  in the repository can read. The pixel comparison takes its reference from
+  the generator's own drawing and refuses resampled views, so it says that a
+  code is in the image, not that it is legible.
+- **The recognition loop is covered for one path:** one processor, dwell
+  cadence, three objects that never merge. Not covered: label memory through
+  merges and revivals inside the loop, the other cadences, the give-up rule
+  (`max_inspections`), and proto-objects or persistent identity with
+  processors. There is no check of the loop through `--attend`, because the
+  built-in labelling processors are not stable enough across platforms to
+  assert discrete facts.
+- **Seen while writing the loop test, not pinned by it:** once every file is
+  settled, `identification` switches focus on every frame, and the per-dwell
+  cadence then fires a processor call on each switch.
+- **Six expected failures mark open defects** (the table in
+  `docs/FIXES_2026-12.md`): one in the normalization selection, one for
+  EVAL-1, three for EVAL-8, one for the covered disk. Each fails when its
+  defect is fixed.
+- **Characterization goldens** still cover only the default profile on two
+  small images.

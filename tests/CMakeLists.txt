@@ -13,7 +13,7 @@ if(NOT Catch2_FOUND)
     FetchContent_MakeAvailable(Catch2)
 endif()
 
-add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp test_h2_controls.cpp test_provenance.cpp)
+add_executable(characterization_tests test_characterization.cpp test_config.cpp test_selection.cpp test_stereo_onset.cpp test_system.cpp test_processors.cpp test_alt_features.cpp test_kalman_mot.cpp test_normalization.cpp test_recognition.cpp test_priority.cpp test_top_down_weights.cpp test_face_feature.cpp test_thesis_features.cpp test_visualizer.cpp test_fixed_scale.cpp test_h2_controls.cpp test_provenance.cpp test_belief.cpp)
 target_link_libraries(characterization_tests PRIVATE attention_core Catch2::Catch2WithMain)
 target_compile_definitions(characterization_tests PRIVATE
     ATTENTION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -273,6 +273,18 @@ if(Python3_Interpreter_FOUND)
             PASS_REGULAR_EXPRESSION "summary:" FAIL_REGULAR_EXPRESSION "Traceback")
         # Recognition-scheduler pilot, smoke: one short synthetic scene through the real
         # tracker, replayed under a few policies (docs/RECOGNITION_SCHEDULER_PILOT.md)
+        # The ledger of scene seeds: the tool answers --help, and the shipped
+        # ledger loads (an overlap or a claim without its design is an error).
+        add_test(NAME help_seed_registry
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/seed_registry.py --help)
+        set_tests_properties(help_seed_registry PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+        add_test(NAME seed_registry_loads
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/seed_registry.py list)
+        set_tests_properties(seed_registry_loads PROPERTIES PASS_REGULAR_EXPRESSION "development")
+        add_test(NAME help_make_dynamic_scene
+            COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/make_dynamic_scene.py --help)
+        set_tests_properties(help_make_dynamic_scene PROPERTIES PASS_REGULAR_EXPRESSION "usage")
+
         add_test(NAME help_recognition_scheduler
             COMMAND ${EVAL_PYTHON} ${CMAKE_SOURCE_DIR}/eval/recognition_scheduler.py --help)
         set_tests_properties(help_recognition_scheduler PROPERTIES PASS_REGULAR_EXPRESSION "usage")

@@ -28,6 +28,11 @@ modern-track hypothesis only ends *that question*; the system keeps moving.
 1. **Frozen config, fresh seeds.** Mechanisms and knobs are tuned on *dev
    seeds* (0–9) only. The confirmatory run uses *test seeds* 1000 … 1000+n−1,
    touched once, with the config committed beforehand.
+   *Since January 2027 a program checks this:* the blocks in use are in
+   `eval/seed_registry.json`, a confirmatory experiment claims a block that
+   nothing has used and commits the claim, and a study run with
+   `--confirmatory NAME` accepts only those seeds and only a committed
+   checkout (`eval/README.md`, "Scene seeds").
 2. **Prediction first.** A short block in the study doc before the run:
    expected ordering, what would refute it, the analysis. Template: the
    full-resolution DAVIS block in `docs/VLM_VIDEO.md`.
@@ -41,6 +46,46 @@ modern-track hypothesis only ends *that question*; the system keeps moving.
    explain the effect, and give the arm we expect to lose its best version.
 6. **One command reproduces the table**; rows carry git SHA + config hash.
 7. **The README quotes a number only after its confirmatory run.**
+
+## Rules for every new experiment
+
+Added in January 2027. They hold for exploratory work too, because each would
+have caught a finding of the December 2026 review before it was published
+(`docs/STATUS.md`, the rows marked "Audit 2026-12"). They sharpen rule 5.
+
+8. **A chance floor at an identical budget.** One arm chooses at random and
+   spends exactly what the model's arm spends: as many regions of the same
+   size, as many fixations, as many recogniser calls. *What it would have
+   caught:* in H2 the saliency segments were worse regions for a person
+   detector than random windows of the same size on two of six clips
+   (`docs/H2_CONTROLS_REDONE.md`).
+9. **The plainest engineering baseline, tuned as carefully as the model's own
+   arm.** Whatever a practitioner would try first, with its parameters swept
+   on the development seeds like the model's. *What it would have caught:* the
+   first H1 headline came mostly from hand-set radii of the spatial tag
+   (`docs/H1_ROBUSTNESS.md`), a background-subtraction blob gates a detector
+   better than saliency (H2), and a colour hash matches object files wherever
+   colour identifies the object (`docs/H7_BASELINES.md`).
+10. **An oracle.** One arm uses the ground truth to do the best that can be
+    done, so that the distance to it is known. *What it would have caught:*
+    where the H1 arms already stand between the random floor and the best
+    possible (`docs/H1_ROBUSTNESS.md`), and how little perfect objects add on
+    real video (`docs/H9_ORACLE.md`).
+11. **The controller's cost on the same axis as the saving it buys.** If the
+    claim is a saving (pixels, calls, tokens, milliseconds), the cost of
+    deciding is counted in the same unit. *What it would have caught:* at the
+    time of the H2 study the attention pipeline cost about ten times the
+    detector pass it gated (`docs/H2_CONTROLS_REDONE.md`).
+12. **In synthetic scenes, identity is not readable from appearance.** If
+    every object has a colour of its own, any memory keyed on colour is an
+    identity memory, and the experiment cannot tell tracking from looking.
+    Scenes for an identity claim repeat colours
+    (`tools/make_dynamic_scene.py --colours`). *What it would have caught:*
+    H7 as first reported (`docs/H7_BASELINES.md`).
+
+A claim in the seed registry states, before the run, where the prediction is
+written (rule 2) and how the experiment answers rules 8 to 12. The run prints
+the claim when it starts and stores it with its results.
 
 ## What needs what
 

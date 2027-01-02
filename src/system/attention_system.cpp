@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -33,6 +34,7 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
                       {"behavior",
                        "ior",
                        "identification",
+                       "belief",
                        "controller",
                        "processors",
                        "process_cadence",
@@ -77,6 +79,118 @@ void AttentionSystem::apply_config_yaml(const std::string& yaml, Config& cfg)
     read_param(identification, "min_votes", cfg.identification_params.min_votes);
     read_param(identification, "max_inspections", cfg.identification_params.max_inspections);
     read_param(identification, "dwell_frames", cfg.identification_params.dwell_frames);
+  }
+  if (const YAML::Node belief = node["belief"])
+  {
+    reject_unknown_keys(belief,
+                        {"model", "vocabulary", "null_prior", "miss_rate", "hazard", "claim", "reliability",
+                         "size_jump", "position_jump", "event_relaxation"},
+                        "attention_system.belief");
+    LabelBelief::Params& params = cfg.object_store.belief;
+    if (belief["model"])
+    {
+      const std::string model = belief["model"].as<std::string>();
+      if (model != "votes" && model != "posterior")
+      {
+        throw std::runtime_error("attention_system.belief.model: '" + model + "' (known: votes, posterior)");
+      }
+      params.enabled = model == "posterior";
+    }
+    read_param(belief, "vocabulary", params.vocabulary);
+    read_param(belief, "null_prior", params.null_prior);
+    read_param(belief, "miss_rate", params.miss_rate);
+    read_param(belief, "hazard", params.hazard);
+    read_param(belief, "claim", params.claim);
+    read_param(belief, "reliability", params.reliability);
+    read_param(belief, "size_jump", params.size_jump);
+    read_param(belief, "position_jump", params.position_jump);
+    // One number for every kind of event, or a map by kind; a kind the map
+    // leaves out keeps its value.
+    if (const YAML::Node relaxation = belief["event_relaxation"])
+    {
+      if (relaxation.IsMap())
+      {
+        std::set<std::string> kinds;
+        for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+        {
+          kinds.insert(ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)));
+        }
+        reject_unknown_keys(relaxation, kinds, "attention_system.belief.event_relaxation");
+        for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+        {
+          read_param(relaxation, ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)),
+                     params.event_relaxation[static_cast<size_t>(kind)]);
+        }
+      }
+      else if (relaxation.IsScalar())
+      {
+        params.event_relaxation.fill(relaxation.as<double>());
+      }
+      else
+      {
+        throw std::runtime_error(
+            "attention_system.belief.event_relaxation: a number for every kind of event, "
+            "or a map by kind");
+      }
+    }
+    const auto in_unit = [](double v, bool open) { return open ? v > 0.0 && v < 1.0 : v >= 0.0 && v <= 1.0; };
+    const bool relaxations_in_unit = std::all_of(params.event_relaxation.begin(), params.event_relaxation.end(),
+                                                 [&](double v) { return in_unit(v, false); });
+    if (params.vocabulary < 1 || !in_unit(params.null_prior, true) || !in_unit(params.miss_rate, true) ||
+        !in_unit(params.hazard, false) || !in_unit(params.claim, false) || params.claim <= 0.5 ||
+        !relaxations_in_unit || !(params.reliability > 0.0 && params.reliability <= 1.0))
+    {
+      // claim > 0.5: two states can then never both be claimed.
+      throw std::runtime_error(
+          "attention_system.belief: vocabulary >= 1; null_prior and miss_rate in (0, 1); "
+          "hazard and event_relaxation in [0, 1]; claim in (0.5, 1]; reliability in (0, 1]");
+    }
+    // A size ratio of 1 or less would call every frame a jump. (Written so
+    // that a value that is not a number is refused too.)
+    if (!(params.size_jump == 0.0 || params.size_jump > 1.0) || !(params.position_jump >= 0.0))
+    {
+      throw std::runtime_error(
+          "attention_system.belief: size_jump is 0 (off) or above 1; position_jump is 0 (off) "
+          "or above");
+    }
+    // The prior is where a belief starts and where forgetting takes it back to.
+    // If it already met the claim, a label would be held without evidence and
+    // no amount of forgetting could give it up. With one label in the
+    // vocabulary that is the case unless null_prior is raised: the prior then
+    // says how likely a file is on an object of that one class at all.
+    if ((1.0 - params.null_prior) / params.vocabulary >= params.claim || params.null_prior >= params.claim)
+    {
+      throw std::runtime_error(
+          "attention_system.belief: the prior must claim nothing: (1 - null_prior) / vocabulary "
+          "and null_prior have to be below claim");
+    }
+  }
+  // The profile decides: a key that cannot take effect is an error, not a
+  // silent default (docs/FIXES_2026-12.md, under SYS-1).
+  if (const YAML::Node belief = node["belief"])
+  {
+    const bool posterior = cfg.object_store.belief.enabled;
+    if (!posterior && belief.size() > (belief["model"] ? 1u : 0u))
+    {
+      throw std::runtime_error(
+          "attention_system.belief: the parameters have no effect with model: votes. Set "
+          "model: posterior, or remove them");
+    }
+  }
+  // Asked of the configuration as it stands, not of this text alone: the model
+  // may have been set by an earlier call on the same configuration.
+  if (cfg.object_store.belief.enabled)
+  {
+    const YAML::Node identification = node["identification"];
+    for (const char* key : {"confidence", "min_votes", "max_inspections"})
+    {
+      if (identification && identification[key])
+      {
+        throw std::runtime_error(std::string("attention_system.identification.") + key +
+                                 ": has no effect with belief.model: posterior, where a file is settled by "
+                                 "belief.claim. Remove it");
+      }
+    }
   }
   if (node["controller"])
   {
@@ -239,11 +353,40 @@ std::string AttentionSystem::config_yaml(const Config& cfg, bool with_scheduling
   out.put("decay", cfg.ior_params.ior_decay);
   out.put("object_cap", cfg.ior_params.object_cap);
   out.close();
+  // The text holds the keys that are read. Which rule says a file is settled
+  // depends on the belief model: the vote counter reads confidence, min_votes
+  // and max_inspections, the posterior reads belief.claim; a profile that sets
+  // the other model's keys is refused.
+  const LabelBelief::Params& belief = cfg.object_store.belief;
   out.open("identification");
-  out.put("confidence", cfg.identification_params.confidence);
-  out.put("min_votes", cfg.identification_params.min_votes);
-  out.put("max_inspections", cfg.identification_params.max_inspections);
+  if (!belief.enabled)
+  {
+    out.put("confidence", cfg.identification_params.confidence);
+    out.put("min_votes", cfg.identification_params.min_votes);
+    out.put("max_inspections", cfg.identification_params.max_inspections);
+  }
   out.put("dwell_frames", cfg.identification_params.dwell_frames);
+  out.close();
+  out.open("belief");
+  out.put("model", belief.enabled ? "posterior" : "votes");
+  if (belief.enabled)
+  {
+    out.put("vocabulary", belief.vocabulary);
+    out.put("null_prior", belief.null_prior);
+    out.put("miss_rate", belief.miss_rate);
+    out.put("hazard", belief.hazard);
+    out.put("claim", belief.claim);
+    out.put("reliability", belief.reliability);
+    out.put("size_jump", belief.size_jump);
+    out.put("position_jump", belief.position_jump);
+    out.open("event_relaxation");
+    for (int kind = 0; kind < kTrackingEventKinds; ++kind)
+    {
+      out.put(ObjectFileStore::event_name(static_cast<TrackingEvent>(kind)),
+              belief.event_relaxation[static_cast<size_t>(kind)]);
+    }
+    out.close();
+  }
   out.close();
   out.put("processors", cfg.processors);
   out.put("roi_margin", cfg.roi_margin);
@@ -314,13 +457,22 @@ ObjectFileStore::Config store_config(const AttentionSystem::Config& config)
       config.cluster_source == AttentionSystem::Config::ClusterSource::External && config.external_identity;
   return store;
 }
+
+// The identification behavior judges "settled" by the belief the store keeps,
+// so it gets the store's parameters and not a second copy to keep in step.
+Identification::Params identification_config(const AttentionSystem::Config& config)
+{
+  Identification::Params params = config.identification_params;
+  params.belief = config.object_store.belief;
+  return params;
+}
 } // namespace
 
 AttentionSystem::AttentionSystem(const Config& config)
   : config_(config),
     pipeline_(config.pipeline),
     object_store_(store_config(config)),
-    behavior_(create_behavior(config.behavior, config.ior_params, config.identification_params, config.random_seed)),
+    behavior_(create_behavior(config.behavior, config.ior_params, identification_config(config), config.random_seed)),
     history_(priority_for(config.pipeline))
 {
   for (const auto& name : config_.processors)
@@ -1103,8 +1255,8 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
 {
   if (annotation.object_label >= 0)
   {
-    object_store_.record_inspection(annotation.object_label);
-    object_store_.add_label_vote(annotation.object_label, annotation.class_label, annotation.confidence);
+    object_store_.record_result(annotation.object_label, annotation.class_label, annotation.confidence,
+                                annotation.object_version);
   }
   // Keep the log bounded: a long-running live session records annotations
   // every frame and would otherwise grow without limit. Dropping the oldest
@@ -1128,7 +1280,12 @@ void AttentionSystem::record_annotation(const Annotation& annotation)
 void AttentionSystem::add_shadow_behavior(const std::string& tag, const std::string& behavior,
                                           const IorBehavior::Params& ior_params)
 {
-  shadows_.push_back({tag, create_behavior(behavior, ior_params), {}, ior_params});
+  // A shadow runs on the same object files as the main behavior, so it reads
+  // the same belief. Its other identification parameters are the defaults, as
+  // before: a shadow has no keys of its own for them.
+  Identification::Params identification;
+  identification.belief = config_.object_store.belief;
+  shadows_.push_back({tag, create_behavior(behavior, ior_params, identification), {}, ior_params});
 }
 
 void AttentionSystem::reset_stage2()

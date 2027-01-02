@@ -40,6 +40,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dynamic_ior as dio  # noqa: E402
+import seed_registry  # noqa: E402
 from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
@@ -555,6 +556,7 @@ def main():
     ap.add_argument("--config", default="configs/thesis/attend.yaml")
     ap.add_argument("--out", default="results/h1_robustness")
     ap.add_argument("--match-radius", type=float, default=28.0)
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
     args.cells = [c.strip() for c in args.cells.split(",") if c.strip()]
     unknown = [c for c in args.cells if c not in CELLS]
@@ -567,7 +569,14 @@ def main():
     # Scores are cached per scene and "report" is a command of its own, so the
     # summary is built from what earlier invocations computed: the history is
     # continued, and a binary or profile that changed in between is recorded.
-    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
+    # "all" and "report" rest on both blocks; "run" on the one its --phase names.
+    both = args.command != "run"
+    record = seed_registry.guard(
+        provenance(args),
+        [(args.fresh_seed0, args.fresh_seeds)] if both or args.phase == "fresh" else [],
+        args.confirmatory,
+        development=[(args.dev_seed0, args.dev_seeds)] if both or args.phase == "dev" else [])
+    record = guard_resume(args.out, record, resume=True, allow_mixed=True)[-1]
     if args.command in ("run", "all"):
         phases = ["dev", "fresh"] if args.command == "all" else [args.phase]
         for phase in phases:

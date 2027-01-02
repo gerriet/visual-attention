@@ -24,9 +24,15 @@ Belief models on an object file:
   posterior   Bayes over identities (+ "no object") with the recogniser's
               confusion model, negative evidence counted, hazard h per frame
               relaxing it toward the prior
-  posterior+reset   the same, plus a reset when state inferred from the trace
-              (reappearance after a gap, size/position discontinuity) says the
-              file may now be a different physical object
+  posterior+reset   the same, plus a reset when the file may now be a different
+              physical object. --events says how that is known: `inferred`
+              (the pilot as published: reappearance after a gap, size/position
+              discontinuity, read off the file's boxes) or `real` (the tracking
+              events the object-file store reports: revival, re-identification,
+              duplicate fold, merge, size jump, position jump;
+              docs/IDENTITY_CORE.md). A real event relaxes the belief by the
+              amount of its kind (--relaxation), which is what the store does;
+              an inferred one resets it.
 
 Policies (each picks one file under a token bucket of B calls/frame): random,
 round-robin, salience, exploration, identification, voi, voi-sal; and the
@@ -44,6 +50,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +61,7 @@ from multiprocessing import Pool
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import seed_registry  # noqa: E402
 from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 
@@ -94,6 +102,37 @@ CELLS = {
     "n12-fast": (12, 3, 20.0),
 }
 FRAMES = 120
+# What resets a posterior+reset belief: the discontinuities inferred from a
+# file's boxes (the pilot as published), or the store's own tracking events.
+EVENT_SOURCES = ("inferred", "real")
+# The store's kinds of tracking event and how much a belief forgets at each:
+# the defaults of LabelBelief::Params::event_relaxation (a unit test compares
+# them with the binary's). An amount is the probability that such an event
+# moved the file to another object; `event_counts` measures it.
+EVENT_RELAXATION = {"merge": 1.0, "revival": 0.8, "reidentification": 0.15, "duplicate_fold": 0.2,
+                    "size_jump": 0.5, "position_jump": 0.9}
+EVENT_KINDS = tuple(EVENT_RELAXATION)
+
+
+def parse_relaxation(spec):
+    """'all=1,size_jump=0' -> {kind: amount}, read left to right over the
+    store's defaults. `all` sets every kind."""
+    out = dict(EVENT_RELAXATION)
+    for item in filter(None, (spec or "").split(",")):
+        name, _, value = item.partition("=")
+        try:
+            amount = float(value)
+        except ValueError:
+            raise ValueError("relaxation %r: expected KIND=AMOUNT" % item) from None
+        if not 0.0 <= amount <= 1.0:
+            raise ValueError("relaxation %r: the amount is in [0, 1]" % item)
+        if name == "all":
+            out = {kind: amount for kind in out}
+        elif name in out:
+            out[name] = amount
+        else:
+            raise ValueError("relaxation %r: unknown kind (known: all, %s)" % (item, ", ".join(EVENT_KINDS)))
+    return out
 
 
 # ------------------------------------------------------------------ geometry
@@ -150,23 +189,93 @@ def mot_gt(path, first, last):
 
 
 def read_trace(trace_dir):
-    """Per frame, every ACTIVE object file: [label, bbox, saliency, created, last_seen]."""
+    """Per frame, every ACTIVE object file: [label, bbox, saliency, created,
+    last_seen], and the store's tracking events of that frame as [kind, label]
+    (the file the event happened to)."""
     index = json.load(open(os.path.join(trace_dir, "trace.json")))
     out = []
     for i in range(index["frames"]):
         st = json.load(open(os.path.join(trace_dir, "frame_%04d" % i, "state.json")))
+        if "events" not in st:
+            # Written only with attention_system.belief.model: posterior, which
+            # run_attend() sets; a binary from before the identity core ignores
+            # nothing and stops on the key, so this is a trace from elsewhere.
+            raise ValueError("%s: the trace has no tracking events (docs/IDENTITY_CORE.md)" % trace_dir)
         out.append({"frame": st["frame"], "files": [
             [o["label"], o["bbox"], o["saliency"], o["created_frame"], o["last_seen_frame"]]
-            for o in st["objects"] if o.get("active", True)]})
+            for o in st["objects"] if o.get("active", True)],
+            "events": [[e["kind"], e["label"]] for e in st["events"]]})
     return index.get("size", st["size"]), out
 
 
-def run_attend(binary, frames_dir, config, flags, behavior, workdir, threads=2):
-    """Run the C++ system on a frame directory and return its trace."""
+def profile_with_events(config, workdir):
+    """A copy of the profile `config` (a path relative to the repository, or
+    None) that makes the trace carry the store's tracking events.
+
+    The system writes them only with attention_system.belief.model: posterior.
+    The key does not change which files the tracker makes when no processor
+    runs, and the harness runs none (the --check smoke compares the files of
+    both variants).
+    """
+    text = ""
+    if config:
+        with open(os.path.join(REPO, config)) as handle:
+            text = handle.read()
+    lines = text.split("\n")
+    heads = [i for i, line in enumerate(lines) if line.startswith("attention_system:")]
+    if not heads:
+        text += "\nattention_system:\n  belief:\n    model: posterior\n"
+    else:
+        head = heads[0]
+        if len(heads) > 1 or not re.match(r"attention_system:[ \t]*(#.*)?$", lines[head]):
+            # A block written on one line ({...}) cannot take a key by text.
+            raise ValueError("%s: attention_system is not a plain block; add belief.model: posterior to the "
+                             "profile by hand" % config)
+        # The block's own lines: up to the next key at the left margin.
+        end = next((i for i in range(head + 1, len(lines)) if re.match(r"[^\s#]", lines[i])), len(lines))
+        keys = [line for line in lines[head + 1:end] if line.strip() and not line.lstrip().startswith("#")]
+        indent = re.match(r"[ \t]*", keys[0]).group(0) if keys else "  "
+        if not any(re.match(re.escape(indent) + r"belief:", line) for line in keys):
+            lines[head + 1:head + 1] = [indent + "belief:", indent + indent + "model: posterior"]
+            text = "\n".join(lines)
+    path = os.path.join(workdir, "profile_with_events.yaml")
+    with open(path, "w") as handle:
+        handle.write(text)
+    return path
+
+
+def binary_relaxation(binary, profile):
+    """{kind: amount} as `binary` resolves `profile`: the kinds of tracking
+    event it reports and how much its store forgets at each."""
+    printed = subprocess.run([binary, "--attend", "/no/such/stream", "--config", profile, "--print-config"],
+                             capture_output=True, text=True)
+    if printed.returncode != 0:
+        raise ValueError("%s --print-config: %s" % (binary, printed.stderr.strip()[-300:]))
+    amounts = {}
+    for line in printed.stdout.partition("    event_relaxation:\n")[2].split("\n"):
+        if not line.startswith("      "):
+            break
+        kind, _, value = line.strip().partition(": ")
+        amounts[kind] = float(value)
+    return amounts
+
+
+def run_attend(binary, frames_dir, config, flags, behavior, workdir, threads=2, events=True):
+    """Run the C++ system on a frame directory and return its trace. With
+    `events` False the profile is used as it is (for comparing the two)."""
     trace = os.path.join(workdir, "trace_" + behavior)
     cmd = [binary, "--attend", frames_dir, "--behavior", behavior, "--emit-trace", trace,
            "--output", os.path.join(workdir, "out_" + behavior)]
-    if config:
+    if events:
+        profile = profile_with_events(config, workdir)
+        # A binary from before a kind existed would leave it out of the trace
+        # without a word, and the tracks would read as "no such event".
+        kinds = tuple(binary_relaxation(binary, profile))
+        if kinds != EVENT_KINDS:
+            raise ValueError("%s reports the tracking events (%s); this harness expects (%s). Build the binary "
+                             "from this checkout" % (binary, ", ".join(kinds) or "none", ", ".join(EVENT_KINDS)))
+        cmd += ["--config", profile]
+    elif config:
         cmd += ["--config", os.path.join(REPO, config)]
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), OMP_WAIT_POLICY="passive")
     subprocess.run(cmd + flags, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
@@ -176,14 +285,28 @@ def run_attend(binary, frames_dir, config, flags, behavior, workdir, threads=2):
 def tracks_from_trace(size, trace, gt_frames, onset, n_ids):
     return {"size": list(size), "n_ids": n_ids, "onset": {str(k): v for k, v in onset.items()},
             "gt": {str(f): [[g, list(b)] for g, b in v] for f, v in gt_frames.items()},
-            "files": {str(t["frame"]): t["files"] for t in trace}, "frames": len(trace)}
+            "files": {str(t["frame"]): t["files"] for t in trace},
+            "events": {str(t["frame"]): t["events"] for t in trace}, "event_kinds": list(EVENT_KINDS),
+            "frames": len(trace)}
+
+
+def cached_tracks(path):
+    """The tracks cached at `path`, or None if there are none or they were
+    written when the store reported other kinds of tracking event than it does
+    now (none at all, or without the box jumps): such tracks are made again."""
+    if not os.path.exists(path):
+        return None
+    with open(path) as handle:
+        tr = json.load(handle)
+    return tr if "events" in tr and tr.get("event_kinds") == list(EVENT_KINDS) else None
 
 
 def make_synthetic_tracks(binary, cell, seed, tracker, cache, behavior="object-ior"):
     """Tracks for one synthetic scene under one tracker config (cached JSON)."""
     path = os.path.join(cache, tracker, "%s_%d.json" % (cell, seed))
-    if os.path.exists(path):
-        return json.load(open(path))
+    cached = cached_tracks(path)
+    if cached is not None:
+        return cached
     n, late, speed = CELLS[cell]
     work = tempfile.mkdtemp(prefix="rs_")
     try:
@@ -208,8 +331,9 @@ def make_synthetic_tracks(binary, cell, seed, tracker, cache, behavior="object-i
 def make_mot_tracks(binary, seq_dir, name, first, last, tracker, cache):
     """Tracks for a MOT15 sequence prefix (frames first..last, 1-based) read in place."""
     path = os.path.join(cache, tracker, "mot_%s.json" % name)
-    if os.path.exists(path):
-        return json.load(open(path))
+    cached = cached_tracks(path)
+    if cached is not None:
+        return cached
     work = tempfile.mkdtemp(prefix="rs_mot_")
     try:
         sub = os.path.join(work, "img")  # symlinked prefix; the originals are not copied
@@ -241,8 +365,11 @@ class Cand:
     rec_cov: float
     covers: tuple  # GT ids whose box the file's bbox covers >= FILE_COVERS
     dominant: object  # the single best-covered GT id by bbox (tracker facts)
-    event: bool  # inferred discontinuity (gap / size jump / position jump)
+    event: bool  # the file may now be on another object: what posterior+reset resets on (see prepare)
     gap: int  # frames since the file was last seen (0 = seen last frame)
+    inferred: bool = False  # discontinuity read off the boxes (gap / size jump / position jump)
+    real: bool = False  # the store reported a tracking event on the file on this frame
+    kinds: tuple = ()  # the kinds of those events (EVENT_KINDS), in the store's order
 
 
 @dataclass
@@ -255,11 +382,19 @@ class Prepared:
     onset: dict
     late: list
     key: str = ""
+    events: str = "inferred"  # which signal a candidate's `event` is (EVENT_SOURCES)
+    relaxation: dict = None  # with real events: how much a belief forgets at each kind (None = the defaults)
 
 
-def prepare(tr, key=""):
+def prepare(tr, key="", events="inferred", relaxation=None):
     """Tracks JSON -> per-frame candidate lists. Candidates are the active files
-    observed on that frame (last_seen == frame)."""
+    observed on that frame (last_seen == frame). `events` (EVENT_SOURCES) says
+    which of the two signals a candidate's `event` is; both are kept on it.
+    `relaxation` ({kind: amount}, default EVENT_RELAXATION) goes with real events."""
+    if events not in EVENT_SOURCES:
+        raise ValueError("events: %r (known: %s)" % (events, ", ".join(EVENT_SOURCES)))
+    if events == "real" and "events" not in tr:
+        raise ValueError("these tracks carry no tracking events; generate them again")
     size = tr["size"]
     gt_frames = {int(f): [(g, tuple(b)) for g, b in v] for f, v in tr["gt"].items()}
     ids = sorted({g for v in gt_frames.values() for g, _ in v})
@@ -269,6 +404,11 @@ def prepare(tr, key=""):
         gts = gt_frames.get(t, [])
         visible.append([g for g, _ in gts])
         row = []
+        reported = {}
+        for kind, label in tr.get("events", {}).get(str(t), []):
+            if kind not in EVENT_RELAXATION:
+                raise ValueError("tracking event %r: unknown kind (known: %s)" % (kind, ", ".join(EVENT_KINDS)))
+            reported.setdefault(label, []).append(kind)
         for label, bbox, sal, _created, seen in tr["files"][str(t)]:
             if seen != t:
                 continue
@@ -281,19 +421,71 @@ def prepare(tr, key=""):
             bc = [(coverage(xyxy, b), g) for g, b in gts]
             covers = tuple(g for c, g in bc if c >= FILE_COVERS)
             top = max(bc, default=(0.0, None))
-            event, gap = False, 0
+            inferred, gap = False, 0
             if label in last:
                 pf, pb = last[label]
                 gap = t - pf - 1
                 a0, a1 = max(pb[2] * pb[3], 1), max(w * h, 1)
                 jump = math.hypot(x + w / 2 - pb[0] - pb[2] / 2, y + h / 2 - pb[1] - pb[3] / 2)
-                event = gap > 0 or not 0.5 <= a1 / a0 <= 2.0 or jump > 1.5 * max(pb[2], pb[3])
+                inferred = gap > 0 or not 0.5 <= a1 / a0 <= 2.0 or jump > 1.5 * max(pb[2], pb[3])
             last[label] = (t, bbox)
+            kinds = tuple(reported.get(label, ()))
+            real = bool(kinds)
             row.append(Cand(label, sal, bbox, roi, rec_gid, rec_cov, covers,
-                            top[1] if top[0] >= FILE_COVERS else None, event, gap))
+                            top[1] if top[0] >= FILE_COVERS else None, real if events == "real" else inferred, gap,
+                            inferred, real, kinds))
         cands.append(row)
     late = [int(g) for g in tr.get("late", [])]
-    return Prepared(tr["n_ids"], ids, tr["frames"], cands, visible, {int(k): v for k, v in tr["onset"].items()}, late, key)
+    return Prepared(tr["n_ids"], ids, tr["frames"], cands, visible, {int(k): v for k, v in tr["onset"].items()}, late, key,
+                    events, dict(relaxation or EVENT_RELAXATION))
+
+
+def event_counts(p):
+    """Against ground truth, per scene: how often the object under a file
+    changes (a switch: the object the file covers is another than the last one
+    it covered), and how many of the file-frames each signal flags are
+    switches. Summed over scenes (pooled_events) the share of switches among
+    the events of a kind is the probability the relaxation of that kind stands
+    for. `quiet` are the file-frames without a store event: what only the
+    hazard covers."""
+    n = {name: 0 for base in ("real", "inferred", "quiet") + EVENT_KINDS for name in (base, base + "_switches")}
+    n["file_frames"] = n["switches"] = 0
+    last = {}
+    for row in p.cands:
+        for c in row:
+            before = last.get(c.label)
+            switched = before is not None and c.dominant is not None and c.dominant != before
+            n["file_frames"] += 1
+            n["switches"] += switched
+            flagged = [name for name, flag in (("real", c.real), ("inferred", c.inferred), ("quiet", not c.real)) if flag]
+            for name in flagged + sorted(set(c.kinds)):
+                n[name] += 1
+                n[name + "_switches"] += switched
+            if c.dominant is not None:
+                last[c.label] = c.dominant
+    return n
+
+
+def pooled_events(counts, iterations=2000, seed=0):
+    """event_counts of several scenes -> per signal the file-frames it flags,
+    how many of them are switches, that share with a 95% interval from
+    resampling scenes, and the part of all switches it sees."""
+    total = {name: sum(c[name] for c in counts) for name in counts[0]}
+    out = {"file_frames": total["file_frames"], "switches": total["switches"]}
+    rng = random.Random(seed)
+    draws = [[rng.randrange(len(counts)) for _ in counts] for _ in range(iterations)]
+    for name in ("real", "inferred", "quiet") + EVENT_KINDS:
+        shares = []
+        for draw in draws:
+            flagged = sum(counts[i][name] for i in draw)
+            if flagged:
+                shares.append(sum(counts[i][name + "_switches"] for i in draw) / flagged)
+        shares.sort()
+        out[name] = {"n": total[name], "switches": total[name + "_switches"],
+                     "share": total[name + "_switches"] / total[name] if total[name] else None,
+                     "ci": [shares[int(0.025 * len(shares))], shares[int(0.975 * len(shares))]] if shares else None,
+                     "of_switches": total[name + "_switches"] / total["switches"] if total["switches"] else None}
+    return out
 
 
 def tracker_facts(p):
@@ -314,10 +506,17 @@ def tracker_facts(p):
     files_per = [len(set(v)) for v in labels.values()]
     switches = [sum(1 for a, b in zip(v, v[1:]) if a != b) for v in labels.values()]
     n_files = len({c.label for row in p.cands for c in row})
+    # How often the two event signals fire, per file-frame, and how often the
+    # inferred one fires where the store reported nothing.
+    every = [c for row in p.cands for c in row]
+    share = (lambda flags: float(np.mean(flags)) if flags else 0.0)
     return {"tracked_fraction": seen / visible if visible else 0.0,
             "files_per_object": float(np.mean(files_per)) if files_per else 0.0,
             "switches_per_track": float(np.mean(switches)) if switches else 0.0,
-            "files_total": n_files, "active_per_frame": float(np.mean([len(r) for r in p.cands]))}
+            "files_total": n_files, "active_per_frame": float(np.mean([len(r) for r in p.cands])),
+            "events_real": share([c.real for c in every]), "events_inferred": share([c.inferred for c in every]),
+            "events_inferred_only": share([c.inferred and not c.real for c in every]),
+            "events_real_only": share([c.real and not c.inferred for c in every])}
 
 
 # ----------------------------------------------------------------- recogniser
@@ -433,6 +632,12 @@ class Posterior:
 
     def tick(self):
         self.p = (1 - self.hazard) * self.p + self.hazard * self.prior
+
+    def relax(self, amount):
+        """A tracking event that moved the file to another object with
+        probability `amount`: the belief is then the mixture of what it was
+        and the prior (LabelBelief::relax in the system)."""
+        self.p = (1 - amount) * self.p + amount * self.prior
 
     def reset(self):
         self.p = self.prior.copy()
@@ -569,7 +774,11 @@ def _simulate(p, policy, model_name, budget, q0, hazard, seed):
             if b is None:
                 b = beliefs[c.label] = FileBelief(cls, max(p.n_ids, 1), idx, p.ids, hazard)
             elif resets and c.event:
-                b.m.reset()
+                if p.events == "real":
+                    for kind in c.kinds:  # as the store: one relaxation per event, in its order
+                        b.m.relax(p.relaxation[kind])
+                else:
+                    b.m.reset()
         view = [(c, beliefs[c.label]) for c in cs]
         tokens = min(tokens + budget, max(BUCKET_CAP, budget) if policy != "periodic-all" else max(BUCKET_CAP, len(cs) + 1.0))
 
@@ -666,9 +875,9 @@ def arms():
 
 def job(args):
     """One scene on all arms (module-level for multiprocessing)."""
-    key, tr, budgets, q0s, hazard = args
-    p = prepare(tr, key)
-    res = {"facts": tracker_facts(p), "runs": {}}
+    key, tr, budgets, q0s, hazard, events, relaxation = args
+    p = prepare(tr, key, events, relaxation)
+    res = {"facts": tracker_facts(p), "events": event_counts(p), "runs": {}}
     for pol, model in arms():
         for q0 in q0s:
             for b in ((0.0,) if pol in ("all",) else budgets):
@@ -676,9 +885,10 @@ def job(args):
     return key, res
 
 
-def run_study(trackers_tracks, budgets, q0s, hazard, workers):
+def run_study(trackers_tracks, budgets, q0s, hazard, workers, events="inferred", relaxation=None):
     """trackers_tracks: {tracker: {scene key: tracks JSON}} -> {tracker: {key: result}}."""
-    jobs = [("%s/%s" % (name, k), tr, budgets, q0s, hazard) for name, d in trackers_tracks.items() for k, tr in d.items()]
+    jobs = [("%s/%s" % (name, k), tr, budgets, q0s, hazard, events, relaxation)
+            for name, d in trackers_tracks.items() for k, tr in d.items()]
     with Pool(workers) as pool:
         done = dict(pool.imap_unordered(job, jobs))
     return {name: {k: done["%s/%s" % (name, k)] for k in d} for name, d in trackers_tracks.items()}
@@ -730,12 +940,15 @@ def summarize(results, budgets, q0s):
         runs = next(iter(rows.values()))["runs"]
         for run in runs:
             t["table"][run] = {m: mean_ci(column(results, tracker, run, m, keys)) for m in METRICS}
+        if all("events" in rows[k] for k in keys):  # a raw file from before 2027-01 has none
+            t["events"] = pooled_events([rows[k]["events"] for k in keys])
         t["auc"] = {}
         for q0 in q0s:
             for pol, model in arms():
                 if pol in ("all",):
                     continue
-                t["auc"]["%s|%s|%s" % (pol, model, q0)] = mean_ci(auc(results, tracker, pol, model, q0, keys=keys))
+                t["auc"]["%s|%s|%s" % (pol, model, q0)] = mean_ci(
+                    auc(results, tracker, pol, model, q0, keys=keys, budgets=budgets))
         s["trackers"][tracker] = t
     return s
 
@@ -898,6 +1111,34 @@ def make_synthetic_tracks_nocache(binary, cell, seed, tracker, behavior):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def make_plain_tracks(binary, cell, seed, tracker):
+    """The files per frame of one synthetic scene with the tracker's profile as
+    it is shipped (no belief key, so no events in the trace)."""
+    n, late, speed = CELLS[cell]
+    work = tempfile.mkdtemp(prefix="rs_plain_")
+    try:
+        scene = os.path.join(work, "scene")
+        subprocess.run([sys.executable, os.path.join(REPO, "tools", "make_dynamic_scene.py"), "--out", scene,
+                        "--seed", str(seed), "--objects", str(n), "--frames", str(FRAMES), "--speed", str(speed),
+                        "--occlude", "--occlude-len", "10", "--late", str(late)],
+                       check=True, stdout=subprocess.DEVNULL)
+        config, flags = TRACKERS[tracker]
+        trace = os.path.join(work, "trace")
+        subprocess.run([binary, "--attend", scene, "--behavior", "object-ior", "--emit-trace", trace, "--output",
+                        os.path.join(work, "out"), "--config", os.path.join(REPO, config)] + flags,
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=dict(os.environ, OMP_NUM_THREADS="2", OMP_WAIT_POLICY="passive"))
+        index = json.load(open(os.path.join(trace, "trace.json")))
+        files = {}
+        for i in range(index["frames"]):
+            st = json.load(open(os.path.join(trace, "frame_%04d" % i, "state.json")))
+            files[str(st["frame"])] = [[o["label"], o["bbox"], o["saliency"], o["created_frame"], o["last_seen_frame"]]
+                                       for o in st["objects"] if o.get("active", True)]
+        return files
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def check(binary):
     """Tiny end-to-end smoke: one short scene, one tracker, a few arms."""
     global FRAMES
@@ -908,6 +1149,12 @@ def check(binary):
         p = prepare(tr, "check")
         facts = tracker_facts(p)
         assert p.frames == 24 and sum(len(r) for r in p.cands) > 0, "no object files in the trace"
+        # The profile key that puts the tracking events into the trace must not
+        # change the files: the replay rests on it.
+        plain = make_plain_tracks(binary, "n6-slow", 0, "strong")
+        assert plain == tr["files"], "the tracker's files differ with belief.model: posterior"
+        real = prepare(tr, "check", "real")
+        assert [[c.label for c in row] for row in real.cands] == [[c.label for c in row] for row in p.cands]
         res = {}
         for pol, model in (("all", "posterior"), ("round-robin", "majority"), ("voi", "posterior"),
                            ("none-memory", "posterior")):
@@ -936,12 +1183,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", default=os.path.join(REPO, "build", "attention"))
     ap.add_argument("--out", default=os.path.join(REPO, "results", "recognition_scheduler"))
-    ap.add_argument("--seed0", type=int, default=0, help="first scene seed (0-9 development; reported results use >= 6000)")
+    ap.add_argument("--seed0", type=int, default=0,
+                    help="first scene seed (the default block is development seeds; eval/seed_registry.json "
+                         "lists the blocks that are spent)")
     ap.add_argument("--seeds", type=int, default=10, help="seeds per synthetic cell")
     ap.add_argument("--trackers", default="strong,weak", help="comma-separated: strong, weak")
     ap.add_argument("--budgets", default=",".join(str(b) for b in BUDGETS))
     ap.add_argument("--q0", default=",".join(str(q) for q in Q0S))
     ap.add_argument("--hazard", type=float, default=HAZARD)
+    ap.add_argument("--events", choices=EVENT_SOURCES, default="inferred",
+                    help="what resets a posterior+reset belief: discontinuities inferred from a file's boxes (the "
+                         "pilot as published), or the tracking events the object-file store reports "
+                         "(docs/IDENTITY_CORE.md). Default: %(default)s")
+    ap.add_argument("--relaxation", default=None, metavar="KIND=AMOUNT,...",
+                    help="with --events real: how much a belief forgets at a tracking event of each kind, 0 to 1, "
+                         "over the store's defaults (%s). all=1 resets at every event; size_jump=0,position_jump=0 "
+                         "ignores the two kinds read off the boxes"
+                         % ", ".join("%s=%g" % item for item in EVENT_RELAXATION.items()))
     ap.add_argument("--mot", default=None, metavar="DIR",
                     help="MOT15 train directory: add PETS09-S2L1 and TUD-Stadtmitte prefixes as real clips")
     ap.add_argument("--mot-frames", type=int, default=240, help="frames per MOT clip prefix")
@@ -952,6 +1210,7 @@ def main():
                     help="print the markdown tables of a raw results file and write --figure")
     ap.add_argument("--figure", default=None, help="with --report: knowledge-vs-calls figure (png)")
     ap.add_argument("--check", action="store_true", help="tiny end-to-end smoke on one scene")
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
     cache = os.path.join(args.out, "tracks")
     if args.report:
@@ -966,18 +1225,29 @@ def main():
         ok = tracks_independent_of_behavior(args.binary)
         print("tracks independent of behaviour:", ok)
         sys.exit(0 if ok else 1)
+    if args.relaxation and args.events != "real":
+        ap.error("--relaxation has no effect without --events real: an inferred event resets the belief")
+    try:
+        relaxation = parse_relaxation(args.relaxation)
+    except ValueError as problem:
+        ap.error(str(problem))
     trackers = args.trackers.split(",")
     budgets = tuple(float(b) for b in args.budgets.split(","))
     q0s = tuple(float(q) for q in args.q0.split(","))
     # Tracks are cached under <out>/tracks and reused by a later invocation: the
     # history is continued, and a binary that changed in between is recorded.
-    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
+    record = seed_registry.guard(provenance(args), [(args.seed0, args.seeds)], args.confirmatory)
+    record = guard_resume(args.out, record, resume=True, allow_mixed=True)[-1]
     tr = collect_synthetic(args.binary, cache, args.seed0, args.seeds, trackers, args.workers)
-    results = run_study(tr, budgets, q0s, args.hazard, args.workers)
+    results = run_study(tr, budgets, q0s, args.hazard, args.workers, args.events, relaxation)
     summary = summarize(results, budgets, q0s)
     summary["provenance"] = record
+    summary["events"] = args.events
+    summary["relaxation"] = relaxation if args.events == "real" else None
     os.makedirs(args.out, exist_ok=True)
-    tag = "seed%d_n%d" % (args.seed0, args.seeds)
+    tag = "seed%d_n%d" % (args.seed0, args.seeds) + ("" if args.events == "inferred" else "_%s-events" % args.events)
+    if args.relaxation:
+        tag += "_" + re.sub(r"[^a-z0-9.]+", "-", args.relaxation.lower()).strip("-")
     if args.mot:
         mot = run_mot(args, trackers, budgets, q0s, cache)
         json.dump(mot, open(os.path.join(args.out, "raw_mot.json"), "w"))
@@ -997,7 +1267,8 @@ def run_mot(args, trackers, budgets, q0s, cache):
         last = min(last, len(os.listdir(os.path.join(seq, "img1"))))
         for tk in trackers:
             tr = make_mot_tracks(args.binary, seq, name, first, last, tk, cache)
-            jobs.append(("%s/mot_%s" % (tk, name), tr, budgets, q0s, args.hazard))
+            jobs.append(("%s/mot_%s" % (tk, name), tr, budgets, q0s, args.hazard, args.events,
+                         parse_relaxation(args.relaxation)))
     with Pool(min(args.workers, len(jobs))) as pool:
         done = dict(pool.imap_unordered(job, jobs))
     for name in clips:

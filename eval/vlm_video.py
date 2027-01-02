@@ -37,9 +37,11 @@ space-ior vs object-ior-gtid is what identity-keyed memory is worth.
 The attention system runs on a downscaled copy of the video (--proc-max-side;
 the defaults reproduce the M12 scene geometry), crops come from the native
 frames. Tokens: the provider-independent patch estimate always, the backend's
-real count with --count-tokens. The mock backend answers iff the arm's images
-show the code whole and legible (--min-target-px), so the harness runs end to
-end in CI; M12's scanpath scores (coverage, latency, waste) ride along.
+real count with --count-tokens. The mock backend answers iff, by the records
+of the arm's images (which region of a frame, at what scale), some image shows
+the code whole and large enough (--min-target-px), so the harness runs end to
+end in CI; it does not look at the images, --check does. M12's scanpath scores
+(coverage, latency, waste) ride along.
 
   eval/vlm_video.py --seeds 5 --count-tokens            # local Ollama (Qwen)
   eval/vlm_video.py --seeds 1 --backend mock --check    # CI smoke
@@ -57,15 +59,22 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
+import seed_registry  # noqa: E402
 from run_provenance import MIXED_RESUME_HELP, guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, create_backend  # noqa: E402
-from vlm_frontend import _box_visible, make_view  # noqa: E402
+from vlm_frontend import _box_visible, make_view, view_shows_source  # noqa: E402
 
 ARMS = ("frames-full", "frames-uniform", "space-ior", "space-ior-gtid", "object-ior", "object-ior-gtid", "oracle")
 DEFAULT_ARMS = ("frames-full", "frames-uniform", "space-ior", "object-ior", "oracle")
 BEHAVIORS = {"space-ior": "spatial-ior", "object-ior": "object-ior"}
 TAG_OVERLAP = 0.9  # a crop that clips the code doesn't deliver it
+# read_code accepts a code only if the pixels are this close to its drawing: the
+# mean absolute difference per channel, 0..255, over the pixels where some
+# candidate has ink. An unobstructed code matches at exactly 0. Measured over
+# all pairs of codes at sizes 12, 20 and 32: the two most similar (E6 and F6)
+# are 6.5 apart or more, and a disk without a code is 60 or more from any code.
+READ_TOLERANCE = 0.5
 
 
 def _pil():
@@ -224,6 +233,94 @@ def shown_objects(view, gt):
     return shown
 
 
+def _generator():
+    """tools/make_dynamic_scene.py as a module: its drawing of a code is the
+    reference for what that code looks like."""
+    tools = os.path.join(ROOT, "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import make_dynamic_scene
+    return make_dynamic_scene
+
+
+def read_code(view, obj, choices, tag_size):
+    """Read an object's code off the pixels of a view, by comparing them with
+    how the generator draws each of `choices` on a disk of this object's colour.
+
+    Everything else in this harness is decided from a view's record: `delivered`
+    asks where the crop sits and at what scale, and the mock answers from that.
+    This looks at the image. It is told where the object is (the ground truth),
+    so it is not a model of a reader; it is a check that the code is in the
+    pixels that were sent. The view has to be at native resolution, which is
+    where a code is meant to be read.
+
+    Only the pixels where some candidate has ink are compared, so that a
+    neighbouring disk that comes close to the code without touching it does not
+    count against it.
+
+    Returns the code whose drawing the pixels match, or None if they match none
+    of them: the view shows something else at that place (another frame,
+    another object, nothing), another disk covers part of the code, or the
+    view is resampled.
+    """
+    from PIL import ImageChops, ImageStat
+    Image = _pil()
+    pos = obj["positions"][view["frame"]]
+    if view["scale"] != 1.0 or not pos["visible"]:
+        return None
+    generator = _generator()
+    font = generator.tag_font(argparse.Namespace(tag_size=tag_size))
+    colour = generator.PALETTE[generator.PALETTE_NAMES.index(obj["color"])]
+    # One window for every candidate: the widest and the tallest of them,
+    # centred on the object as the generator centres the code.
+    extents = [font.getbbox(code, anchor="mm") for code in choices]
+    half_w = int(math.ceil(max(max(-left, right) for left, _, right, _ in extents))) + 1
+    half_h = int(math.ceil(max(max(-top, bottom) for _, top, _, bottom in extents))) + 1
+    image = view["image"]
+    cx, cy = pos["x"] - view["source_box"][0], pos["y"] - view["source_box"][1]
+    # A crop may clip a tenth of the code and still deliver it (TAG_OVERLAP),
+    # so compare the part of the window that is inside the view.
+    x0, y0 = max(0, cx - half_w), max(0, cy - half_h)
+    x1, y1 = min(image.width, cx + half_w + 1), min(image.height, cy + half_h + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    shown = image.crop((x0, y0, x1, y1)).convert("RGB")
+    inside = (x0 - (cx - half_w), y0 - (cy - half_h), x1 - (cx - half_w), y1 - (cy - half_h))
+    blank = Image.new("RGB", shown.size, colour)
+    drawings, inked = {}, Image.new("L", shown.size, 0)
+    for code in choices:
+        drawn = Image.new("RGB", (2 * half_w + 1, 2 * half_h + 1), colour)
+        generator.draw_tags(drawn, [{"positions": [{"visible": True, "x": half_w, "y": half_h}],
+                                     "color": colour, "tag": code}], 0, font)
+        drawings[code] = drawn.crop(inside)
+        ink = ImageChops.difference(drawings[code], blank).convert("L").point(lambda v: 255 if v else 0)
+        inked = ImageChops.lighter(inked, ink)
+    if not inked.getbbox():
+        return None  # no candidate draws anything here: nothing to tell apart
+    errors = {}
+    for code, drawn in drawings.items():
+        bands = ImageStat.Stat(ImageChops.difference(shown, drawn), mask=inked).mean
+        errors[code] = sum(bands) / len(bands)
+    best = min(errors, key=errors.get)
+    return best if errors[best] <= READ_TOLERANCE else None
+
+
+def read_delivered(views, obj, choices, min_px, tag_size):
+    """What `read_code` makes of the views that deliver this object's code by
+    the rule (`delivered`): True if it reads the object's own code off one of
+    them, False if off none. None if there is nothing for it to read: the rule
+    finds no delivering view, or only resampled ones."""
+    verdict = None
+    for view in views:
+        box = tag_box(obj, view["frame"])
+        if view["scale"] != 1.0 or not (box and _box_visible([view], box, min_px, TAG_OVERLAP)):
+            continue
+        if read_code(view, obj, choices, tag_size) == obj["tag"]:
+            return True
+        verdict = False
+    return verdict
+
+
 def crop_view(image, frame, cx, cy, side):
     """A native-res square crop centred on (cx, cy), shifted to stay inside."""
     w, h = image.size
@@ -332,6 +429,7 @@ def run_scene(backend, seed, args):
     if "oracle" in arms_wanted:
         picks["oracle"] = oracle_picks(gt, k)
     arms = build_arms(Frames(scene_dir), gt, picks, arms_wanted, backend, params)
+    native = Frames(scene_dir)  # read from disk again: what the images sent are compared with
 
     objects = {o["id"]: o for o in gt["objects"]}
     record = {"seed": seed, "objects": len(objects), "scanpath": scanpath_scores, "arms": {}}
@@ -351,7 +449,9 @@ def run_scene(backend, seed, args):
             letter = backend.answer(payload)  # may be None (abstain -> scored wrong)
             index = ord(letter) - 65 if letter is not None else -1
             chosen = q["choices"][index] if 0 <= index < len(q["choices"]) else None
-            rows.append({"object": q["object"], "correct": int(chosen == q["answer"]), "delivered": visible})
+            rows.append({"object": q["object"], "correct": int(chosen == q["answer"]), "delivered": visible,
+                         "read_on_pixels": read_delivered(views, objects[q["object"]], q["choices"],
+                                                          args.min_target_px, args.tag_size)})
             if args.count_tokens:
                 real.append(backend.count_tokens(payload))
         record["arms"][arm] = {
@@ -359,6 +459,8 @@ def run_scene(backend, seed, args):
             "real_tokens": sum(real) / len(real) if real and all(real) else None,
             "crops": len(crops),
             "objects_covered": len(covered),  # objects whose code some crop shows whole
+            # Images whose pixels are not the region of the frame their record names.
+            "unfaithful_views": sum(1 for v in views if not view_shows_source(v, native(v["frame"]))),
             "questions": rows,
         }
     return record
@@ -382,6 +484,12 @@ def summarize(records):
             "accuracy_if_delivered": _mean([q["correct"] for q in questions if q["delivered"]]),
             "accuracy_if_missed": _mean([q["correct"] for q in questions if not q["delivered"]]),
         }
+        # The two measures that look at pixels (absent in rows of an older harness).
+        read = [int(q["read_on_pixels"]) for q in questions if q.get("read_on_pixels") is not None]
+        if read:
+            row["read_on_pixels_rate"] = _mean(read)  # of the codes delivered at native resolution
+        if all("unfaithful_views" in r["arms"][arm] for r in records):
+            row["unfaithful_views"] = sum(r["arms"][arm]["unfaithful_views"] for r in records)
         if "frames-full" in arms:
             row["token_fraction"] = _mean([r["arms"][arm]["tokens"] / r["arms"]["frames-full"]["tokens"]
                                            for r in records])
@@ -402,6 +510,60 @@ def summarize(records):
                       "labels_per_object", "off_object")}
         for b in behaviors}
     return summary
+
+
+CHECK_HELP = ("exit non-zero unless (a) by the legibility rule (--min-target-px) the oracle's crops deliver "
+              "every code and the budget-matched frames do not, (b) every image sent shows, in its pixels, the "
+              "region of the frame it is recorded as showing, and (c) a comparison with the codes as drawn "
+              "finds each code in the oracle's crops; (c) fails on a scene where another disk covers an object "
+              "in its first visible frame, which the rule does not know about, and names seed and object. A "
+              "plumbing check: (a) is the rule the mock answers by, compared with itself, and whether a model "
+              "can read a code at a given size is not tested")
+
+
+def check_failures(summary, records):
+    """What --check finds wrong, as messages; empty when all is well.
+
+    The first two tests are by the legibility rule, which is also what the mock
+    answers by: they say that the crop geometry is consistent with itself, and
+    a black or misplaced crop passes them. The rest looks at pixels: every image
+    sent is the region of the frame its record names, and the oracle's crops
+    contain the codes. Whether the budget-matched frames are too small to read
+    stays a matter of the rule: nothing here can read.
+
+    Rows without the pixel measures (written by an older harness) count as
+    failures, so that a check cannot pass by not having looked.
+    """
+    failures = []
+    oracle, uniform = summary.get("oracle"), summary.get("frames-uniform")
+    if oracle and oracle["accuracy"] != 1.0:
+        failures.append("oracle accuracy %.3f, expected 1.0" % oracle["accuracy"])
+    if oracle and uniform and not uniform["accuracy"] < oracle["accuracy"]:
+        failures.append("frames-uniform read the codes as well as the oracle")
+    for arm in ARMS:
+        if arm not in summary:
+            continue
+        unfaithful = summary[arm].get("unfaithful_views")
+        if unfaithful is None:
+            failures.append("the images of the %s arm were not compared with the frames" % arm)
+        elif unfaithful:
+            failures.append("%d image(s) of the %s arm do not show the region of the frame they are recorded "
+                            "as showing" % (unfaithful, arm))
+    if oracle:
+        rows = [(r["seed"], q) for r in records for q in r["arms"]["oracle"]["questions"]]
+        unread = ["seed %s object %s" % (seed, q["object"]) for seed, q in rows
+                  if q.get("read_on_pixels") is not True]
+        if unread:
+            # With every crop faithful to its frame, the frame itself does not
+            # show the code on the object's disk there: the generator draws all
+            # codes after all disks, so the code of a disk that another disk
+            # covers ends up written on the covering disk.
+            cause = ("a crop does not show its frame" if oracle.get("unfaithful_views")
+                     else "the crops are faithful, so the frame does not show the code on its disk there "
+                          "(another disk covers the object)")
+            failures.append("%d of the oracle's %d codes are delivered by the rule but are not in the pixels "
+                            "of its crops (%s): %s" % (len(unread), len(rows), cause, ", ".join(unread)))
+    return failures
 
 
 def format_table(summary):
@@ -461,10 +623,10 @@ def main():
                     help="plain object-file correspondence (default adds motion prediction + appearance matching)")
     ap.add_argument("--count-tokens", action="store_true", help="also record the backend's real token count")
     ap.add_argument("--resume", action="store_true", help="keep the seeds already in --out/results.json")
-    ap.add_argument("--check", action="store_true",
-                    help="exit non-zero unless the oracle reads every code and frames-uniform doesn't (plumbing)")
+    ap.add_argument("--check", action="store_true", help=CHECK_HELP)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--allow-mixed-resume", action="store_true", help=MIXED_RESUME_HELP)
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
 
     if not os.path.exists(args.binary):
@@ -481,7 +643,8 @@ def main():
         options["num_ctx"] = args.num_ctx
     backend = create_backend(args.backend, **options)
 
-    record = guard_resume(args.out, provenance(args), args.resume, args.allow_mixed_resume)[-1]
+    record = seed_registry.guard(provenance(args), [(args.seed0, args.seeds)], args.confirmatory)
+    record = guard_resume(args.out, record, args.resume, args.allow_mixed_resume)[-1]
     results_path = os.path.join(args.out, "results.json")
     records = []
     if args.resume and os.path.exists(results_path):
@@ -504,13 +667,10 @@ def main():
         print(json.dumps(summary, indent=2))
 
     if args.check:
-        # Plumbing, not the hypothesis: the oracle crops deliver every code and
-        # the budget-matched frames don't.
-        if "oracle" in summary and summary["oracle"]["accuracy"] != 1.0:
-            sys.exit("check failed: oracle accuracy %.3f, expected 1.0" % summary["oracle"]["accuracy"])
-        if "frames-uniform" in summary and "oracle" in summary and \
-                not summary["frames-uniform"]["accuracy"] < summary["oracle"]["accuracy"]:
-            sys.exit("check failed: frames-uniform read the codes as well as the oracle")
+        # Plumbing, not the hypothesis; what is and is not covered: check_failures.
+        failures = check_failures(summary, records)
+        if failures:
+            sys.exit("check failed: " + "; ".join(failures))
 
     print("summary: %s" % os.path.join(args.out, "summary.json"))
 

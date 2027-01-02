@@ -2,11 +2,16 @@
 // divisive-normalization competition as an alternative to the neural field. The
 // centerpiece is input-scale invariance — the field's worst tuning problem, gone.
 
+#include "attention/config/config_loader.h"
 #include "attention/core/run_state.h"
+#include "attention/pipeline/attention_pipeline.h"
 #include "attention/selection/normalization_selection.h"
 #include "attention/selection/selection_strategy.h"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
 #include <opencv2/opencv.hpp>
+#include <string>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 using namespace attention;
@@ -38,6 +43,44 @@ bool has_peak_near(const std::vector<core::Peak>& peaks, cv::Point p, double tol
     }
   }
   return false;
+}
+
+// 320x240 mid-grey with +-1 grey level of deterministic noise; optionally one
+// saturated red disk. The frame of docs/FIXED_SCALE_FUSION.md, as in
+// test_fixed_scale.cpp.
+cv::Mat noise_frame(bool with_object)
+{
+  cv::Mat frame(240, 320, CV_8UC3, cv::Scalar(128, 128, 128));
+  cv::RNG rng(0);
+  for (int y = 0; y < frame.rows; ++y)
+  {
+    for (int x = 0; x < frame.cols; ++x)
+    {
+      for (int c = 0; c < 3; ++c)
+      {
+        frame.at<cv::Vec3b>(y, x)[c] = static_cast<uchar>(127 + rng.uniform(0, 3));
+      }
+    }
+  }
+  if (with_object)
+  {
+    cv::circle(frame, cv::Point(220, 120), 18, cv::Scalar(40, 40, 220), cv::FILLED);
+  }
+  return frame;
+}
+
+pipeline::PipelineConfig shipped(const char* name)
+{
+  return config::ConfigLoader::load((std::filesystem::path(ATTENTION_SOURCE_DIR) / "configs" / name).string()).pipeline;
+}
+
+// The fixations of one frame through features, fusion and selection.
+std::vector<core::Peak> fixations(const pipeline::PipelineConfig& config, const cv::Mat& frame)
+{
+  pipeline::AttentionPipeline pipeline(config);
+  pipeline.load_image(frame);
+  pipeline.process();
+  return pipeline.get_saliency_map().peaks;
 }
 } // namespace
 
@@ -83,18 +126,66 @@ TEST_CASE("normalization's surround suppression beats raw winner-take-all", "[se
   CHECK(cv::norm(nms_peaks[0].location - cv::Point(140, 140)) < 15); // B wins
 }
 
-TEST_CASE("normalization returns nothing on an empty or sub-threshold map", "[selection][normalization]")
+TEST_CASE("the normalization selector rejects a map that is below the threshold everywhere",
+          "[selection][normalization]")
 {
+  // The selector alone, on a map nobody has stretched. Whether a near-empty
+  // *frame* is rejected is a property of the pipeline and is tested below.
   selection::NormalizationSelection sel;
   core::RunState s1;
   CHECK(sel.select(cv::Mat::zeros(100, 100, CV_32F), s1).empty());
 
-  // Near-empty noise, all below threshold: the raw gate must reject it (the
-  // contrast normalization must not amplify noise into hallucinated peaks).
+  // The contrast normalization must not lift values that the absolute gate
+  // has already refused.
   cv::Mat noise(100, 100, CV_32F);
   cv::randu(noise, 0.0, 0.05); // max 0.05 << threshold 0.3
   core::RunState s2;
   CHECK(sel.select(noise, s2).empty());
+}
+
+// "A near-empty frame is rejected, not amplified" (normalization_selection.h)
+// is a claim about frames. For the shipped profile it does not hold: the
+// fusion stretches every frame to [0, 1] before the selector's absolute gate
+// sees it, so the noise of an empty frame arrives at full scale
+// (docs/FIXED_SCALE_FUSION.md, "Left unconverted"). The next two tests keep
+// that visible. The first states the claim and is expected to fail; it trips
+// when the defect is fixed. The second pins what happens instead, so that the
+// expected failure cannot be met by a profile that no longer loads or runs.
+
+TEST_CASE("normalization profile as shipped: a noise-only frame gives no fixation",
+          "[selection][normalization][pipeline][!shouldfail]")
+{
+  CHECK(fixations(shipped("normalization.yaml"), noise_frame(false)).empty());
+}
+
+TEST_CASE("normalization profile as shipped: a noise-only frame is fixated (the open defect)",
+          "[selection][normalization][pipeline]")
+{
+  CHECK_FALSE(fixations(shipped("normalization.yaml"), noise_frame(false)).empty());
+}
+
+TEST_CASE("normalization behind a fixed-scale first stage: a noise-only frame gives no fixation",
+          "[selection][normalization][pipeline]")
+{
+  // Where the claim does hold: the fused map must keep an absolute scale, which
+  // takes the fixed-scale fusion and features that do not stretch their own
+  // maps. That is the first stage of modern_fixed_scale.yaml; only its
+  // selection is exchanged for the shipped normalization one. (Changing the
+  // fusion of normalization.yaml alone is not enough: its Itti-Koch colour
+  // feature min-max normalises internally.)
+  pipeline::PipelineConfig config = shipped("modern_fixed_scale.yaml");
+  const pipeline::PipelineConfig normalization = shipped("normalization.yaml");
+  config.selection = normalization.selection;
+  config.selection_params_yaml = normalization.selection_params_yaml;
+  REQUIRE(config.selection == "normalization");
+  REQUIRE(config.fusion == "weighted-mean");
+
+  CHECK(fixations(config, noise_frame(false)).empty());
+
+  // And the gate does not simply refuse everything: the object is found first.
+  const auto with_object = fixations(config, noise_frame(true));
+  REQUIRE_FALSE(with_object.empty());
+  CHECK(cv::norm(with_object.front().location - cv::Point(220, 120)) < 25.0);
 }
 
 TEST_CASE("normalization cross-frame IOR suppresses revisits to a static object", "[selection][normalization]")

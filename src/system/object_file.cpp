@@ -106,6 +106,212 @@ int LabelMemory::best_count() const
 
 namespace
 {
+// Prior mass of one label in a vocabulary of n.
+double label_prior(const LabelBelief::Params& params, int n)
+{
+  return (1.0 - params.null_prior) / n;
+}
+} // namespace
+
+void LabelBelief::start(const Params& params)
+{
+  if (vocabulary == 0)
+  {
+    to_prior(params);
+  }
+}
+
+void LabelBelief::to_prior(const Params& params)
+{
+  // The labels seen so far are forgotten with their mass: at the prior nothing
+  // tells a label that was returned once from one that never was.
+  labels.clear();
+  vocabulary = std::max(1, params.vocabulary);
+  unseen = 1.0 - params.null_prior;
+  none = params.null_prior;
+  observations = 0;
+}
+
+void LabelBelief::observe(const Params& params, const std::string& label, double confidence)
+{
+  start(params);
+  ++observations;
+  const double eps = params.miss_rate;
+  if (label.empty())
+  {
+    for (auto& entry : labels)
+    {
+      entry.second *= eps;
+    }
+    unseen *= eps;
+    none *= 1.0 - eps;
+  }
+  else
+  {
+    if (labels.find(label) == labels.end())
+    {
+      const int pool = vocabulary - static_cast<int>(labels.size());
+      if (pool > 0)
+      {
+        // The label leaves the pool with its share of the pool's mass.
+        const double share = unseen / pool;
+        labels[label] = share;
+        unseen -= share;
+      }
+      else
+      {
+        // More labels than the vocabulary said there are: it grows by one, and
+        // the new label's prior mass comes from all other states in proportion.
+        vocabulary += 1;
+        const double mass = label_prior(params, vocabulary);
+        for (auto& entry : labels)
+        {
+          entry.second *= 1.0 - mass;
+        }
+        none *= 1.0 - mass;
+        labels[label] = mass;
+      }
+    }
+    // A confidence of exactly 0 or 1 would put a zero into the product that no
+    // later result could lift; the bounds leave every other value as it is.
+    const double q = std::min(1.0 - 1e-6, std::max(1e-6, params.reliability * confidence));
+    const double hit = (1.0 - eps) * q;
+    const double wrong = vocabulary > 1 ? (1.0 - eps) * (1.0 - q) / (vocabulary - 1) : 0.0;
+    for (auto& entry : labels)
+    {
+      entry.second *= entry.first == label ? hit : wrong;
+    }
+    unseen *= wrong;
+    none *= eps / vocabulary;
+  }
+  double total = unseen + none;
+  for (const auto& entry : labels)
+  {
+    total += entry.second;
+  }
+  if (!(total > 1e-300))
+  {
+    to_prior(params); // the results contradict each other beyond what a double holds
+    return;
+  }
+  for (auto& entry : labels)
+  {
+    entry.second /= total;
+  }
+  unseen /= total;
+  none /= total;
+}
+
+void LabelBelief::relax(const Params& params, double amount)
+{
+  start(params);
+  if (amount <= 0.0)
+  {
+    return;
+  }
+  if (amount >= 1.0)
+  {
+    to_prior(params);
+    return;
+  }
+  const double each = label_prior(params, vocabulary);
+  for (auto& entry : labels)
+  {
+    entry.second = (1.0 - amount) * entry.second + amount * each;
+  }
+  unseen = (1.0 - amount) * unseen + amount * each * (vocabulary - static_cast<int>(labels.size()));
+  none = (1.0 - amount) * none + amount * params.null_prior;
+}
+
+void LabelBelief::advance(const Params& params, int to_frame)
+{
+  start(params);
+  if (frame >= 0 && to_frame > frame)
+  {
+    // k steps of p <- (1 - h) p + h prior are one step with 1 - (1 - h)^k.
+    relax(params, 1.0 - std::pow(1.0 - params.hazard, to_frame - frame));
+  }
+  frame = std::max(frame, to_frame);
+}
+
+std::string LabelBelief::claimed(const Params& params) const
+{
+  const std::string* best = nullptr;
+  double best_p = 0.0;
+  for (const auto& entry : labels) // in label order, so a tie goes to the first: deterministic
+  {
+    if (entry.second > best_p)
+    {
+      best = &entry.first;
+      best_p = entry.second;
+    }
+  }
+  return best != nullptr && best_p >= params.claim ? *best : std::string();
+}
+
+double LabelBelief::probability(const Params& params, const std::string& label) const
+{
+  const auto it = labels.find(label);
+  if (it != labels.end())
+  {
+    return it->second;
+  }
+  if (vocabulary == 0)
+  {
+    return label_prior(params, std::max(1, params.vocabulary));
+  }
+  const int pool = vocabulary - static_cast<int>(labels.size());
+  return pool > 0 ? unseen / pool : 0.0;
+}
+
+double LabelBelief::probability_none(const Params& params) const
+{
+  return vocabulary == 0 ? params.null_prior : none;
+}
+
+bool LabelBelief::settled(const Params& params) const
+{
+  return probability_none(params) >= params.claim || !claimed(params).empty();
+}
+
+const char* ObjectFileStore::event_name(Event::Kind kind)
+{
+  switch (kind)
+  {
+  case Event::Kind::Merge:
+    return "merge";
+  case Event::Kind::Revival:
+    return "revival";
+  case Event::Kind::Reidentification:
+    return "reidentification";
+  case Event::Kind::DuplicateFold:
+    return "duplicate_fold";
+  case Event::Kind::SizeJump:
+    return "size_jump";
+  case Event::Kind::PositionJump:
+    return "position_jump";
+  }
+  return "revival";
+}
+
+void ObjectFileStore::note_event(ObjectFile& file, Event::Kind kind, int frame, int other)
+{
+  file.version += 1;
+  file.last_event_frame = frame;
+  if (config_.belief.enabled)
+  {
+    file.belief.relax(config_.belief, config_.belief.relaxation(kind));
+  }
+  Event event;
+  event.kind = kind;
+  event.frame = frame;
+  event.label = file.label;
+  event.other = other;
+  events_.push_back(event);
+}
+
+namespace
+{
 // How far apart two lists of feature means are (L2), and on how many entries
 // that rests. With nothing in common the distance is 0: the feature criterion
 // is then vacuous.
@@ -217,6 +423,10 @@ ObjectFile ObjectFileStore::make_file(const Cluster& cluster, int frame, int lab
   file.avg_features = cluster.features;
   file.feature_names = cluster.feature_names;
   file.centroid_exact = cluster.centroid_exact;
+  if (config_.belief.enabled)
+  {
+    file.belief.advance(config_.belief, frame); // the prior, dated: relaxation counts from here
+  }
   return file;
 }
 
@@ -262,6 +472,48 @@ void ObjectFileStore::update_file(ObjectFile& file, const Cluster& cluster, int 
   file.last_seen_frame = frame;
   file.active = true;
   extend_trajectory(file, cluster.centroid, frame);
+}
+
+namespace
+{
+// Whether `after` is no continuation of `before`, and how: the rule the
+// scheduler pilot reset a belief on (eval/recognition_scheduler.py, prepare).
+// The size comes first: a cluster that doubles because it united with a
+// neighbour moves its centre by itself, so the distance then says nothing more.
+bool box_jump(const cv::Rect& before, const cv::Rect& after, const LabelBelief::Params& params, TrackingEvent& kind)
+{
+  const double area_before = std::max(static_cast<double>(before.width) * before.height, 1.0);
+  const double area_after = std::max(static_cast<double>(after.width) * after.height, 1.0);
+  const double ratio = area_after / area_before;
+  if (params.size_jump > 0.0 && (ratio > params.size_jump || ratio < 1.0 / params.size_jump))
+  {
+    kind = TrackingEvent::SizeJump;
+    return true;
+  }
+  const double dx = (after.x + after.width / 2.0) - (before.x + before.width / 2.0);
+  const double dy = (after.y + after.height / 2.0) - (before.y + before.height / 2.0);
+  if (params.position_jump > 0.0 && std::hypot(dx, dy) > params.position_jump * std::max(before.width, before.height))
+  {
+    kind = TrackingEvent::PositionJump;
+    return true;
+  }
+  return false;
+}
+} // namespace
+
+void ObjectFileStore::continue_file(ObjectFile& file, const Cluster& cluster, int frame)
+{
+  // The last box as the store holds it: after displace(), so a camera motion
+  // that was compensated is no jump.
+  const cv::Rect before = file.bbox;
+  update_file(file, cluster, frame);
+  TrackingEvent kind = TrackingEvent::SizeJump;
+  // Only with a belief: the thresholds are its parameters, and without it
+  // nothing reads the events.
+  if (config_.belief.enabled && box_jump(before, file.bbox, config_.belief, kind))
+  {
+    note_event(file, kind, frame);
+  }
 }
 
 void ObjectFileStore::extend_trajectory(ObjectFile& file, const cv::Point& point, int frame) const
@@ -406,7 +658,7 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
   {
     if (file_to_cluster[f] >= 0)
     {
-      update_file(active_[f], clusters[file_to_cluster[f]], frame);
+      continue_file(active_[f], clusters[file_to_cluster[f]], frame);
       next_active.push_back(active_[f]);
     }
     else
@@ -427,6 +679,8 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
       // 3. A new file that points at both predecessors until features decide
       ObjectFile merged = make_file(clusters[c], frame);
       merged.merged_from = {active_[united[c][0]].label, active_[united[c][1]].label};
+      note_event(merged, Event::Kind::Merge, frame, merged.merged_from[0]);
+      note_event(merged, Event::Kind::Merge, frame, merged.merged_from[1]);
       next_active.push_back(merged);
       continue;
     }
@@ -437,6 +691,7 @@ void ObjectFileStore::update_thesis(const std::vector<Cluster>& clusters, int fr
       ObjectFile revived = inactive_[revive];
       inactive_.erase(inactive_.begin() + revive);
       update_file(revived, clusters[c], frame);
+      note_event(revived, Event::Kind::Revival, frame);
       next_active.push_back(revived);
     }
     else
@@ -518,6 +773,10 @@ void ObjectFileStore::resolve_merges(int frame)
       // their own copies for a later revival.
       file.labels.merge(inactive_[index[0]].labels);
       file.labels.merge(inactive_[index[1]].labels);
+      // The belief takes nothing from the predecessors: which of the two
+      // objects the file is on is exactly what is not known, so their evidence
+      // is not evidence about it (BUGS.md SYS-2). It keeps what was learned
+      // since the merge, and there is no event: nothing changed for the file.
       continue;
     }
     // The merged file *is* that predecessor: it takes over label and history
@@ -544,7 +803,12 @@ void ObjectFileStore::resolve_merges(int frame)
       extend_trajectory(continued, file.trajectory[i], file.trajectory_frames[i]);
     }
     inactive_.erase(inactive_.begin() + index[winner]);
+    const int merged_label = file.label;
     file = continued;
+    // The predecessor comes back with the belief it had, not with what was
+    // seen while two objects were one cluster; and the decision that it is
+    // this predecessor and not the other can be wrong, hence the event.
+    note_event(file, Event::Kind::Merge, frame, merged_label);
   }
 }
 
@@ -642,6 +906,20 @@ void ObjectFileStore::update_by_identity(const std::vector<Cluster>& clusters, i
 
 void ObjectFileStore::update(const std::vector<Cluster>& clusters, int frame)
 {
+  events_.clear();
+  frame_ = frame;
+  if (config_.belief.enabled)
+  {
+    // Inactive files too: what a file knew keeps going stale while it is unseen.
+    for (auto& file : active_)
+    {
+      file.belief.advance(config_.belief, frame);
+    }
+    for (auto& file : inactive_)
+    {
+      file.belief.advance(config_.belief, frame);
+    }
+  }
   if (config_.identity_from_clusters)
   {
     update_by_identity(clusters, frame);
@@ -718,7 +996,7 @@ void ObjectFileStore::update(const std::vector<Cluster>& clusters, int frame)
   {
     if (file_to_cluster[f] != -1)
     {
-      update_file(active_[f], clusters[file_to_cluster[f]], frame);
+      continue_file(active_[f], clusters[file_to_cluster[f]], frame);
       next_active.push_back(active_[f]);
     }
     else
@@ -743,6 +1021,7 @@ void ObjectFileStore::update(const std::vector<Cluster>& clusters, int frame)
       ObjectFile revived = inactive_[best];
       inactive_.erase(inactive_.begin() + best);
       update_file(revived, clusters[c], frame);
+      note_event(revived, config_.persistent_identity ? Event::Kind::Reidentification : Event::Kind::Revival, frame);
       next_active.push_back(revived);
     }
     else
@@ -788,6 +1067,7 @@ void ObjectFileStore::merge_duplicates()
       const size_t keep = a.label < b.label ? i : j;
       const size_t drop = keep == i ? j : i;
       absorb(active_[keep], active_[drop]);
+      note_event(active_[keep], Event::Kind::DuplicateFold, frame_, active_[drop].label);
       dropped[drop] = true;
     }
   }
@@ -822,6 +1102,7 @@ void ObjectFileStore::merge_duplicates()
                                      if (alike && d < config_.correspondence_radius)
                                      {
                                        absorb(a, f);
+                                       note_event(a, Event::Kind::DuplicateFold, frame_, f.label);
                                        return true;
                                      }
                                    }
@@ -914,6 +1195,30 @@ void ObjectFileStore::add_label_vote(int label, const std::string& class_label, 
   }
 }
 
+bool ObjectFileStore::record_result(int label, const std::string& class_label, float confidence, int version)
+{
+  ObjectFile* file = find_active(label);
+  if (file == nullptr)
+  {
+    return false;
+  }
+  if (version >= 0 && version != file->version)
+  {
+    ++stale_results_;
+    return false;
+  }
+  file->labels.add_inspection();
+  if (!class_label.empty())
+  {
+    file->labels.add_vote(class_label, confidence);
+  }
+  if (config_.belief.enabled)
+  {
+    file->belief.observe(config_.belief, class_label, confidence);
+  }
+  return true;
+}
+
 void ObjectFileStore::add_value(int label, float amount)
 {
   if (ObjectFile* file = find_active(label))
@@ -977,6 +1282,9 @@ void ObjectFileStore::reset()
 {
   active_.clear();
   inactive_.clear();
+  events_.clear();
+  stale_results_ = 0;
+  frame_ = 0;
   next_label_ = 1;
 }
 

@@ -408,8 +408,8 @@ cmake --build build -j && eval/.venv/bin/python eval/dynamic_ior_robustness.py a
   --jobs 4 && eval/.venv/bin/python eval/plot_h1_robustness.py
 ```
 
-(`all` = dev block 0-9, then fresh block 7000-7029 - a spent block: use
-`--fresh-seed0 8000` for a new one; `run --phase dev|fresh` and `report`
+(`all` = dev block 0-9, then fresh block 7000-7029 - a spent block. A new
+one is claimed first, see `eval/README.md`, "Scene seeds"; `run --phase dev|fresh` and `report`
 separately; `--cells` restricts cells. Output `results/h1_robustness/`:
 `summary.json`, `tables.md`, per-scene scores.) Unit tests:
 `eval/tests/test_dynamic_ior_robustness.py`; `ctest` 67/67 pass (65 baseline

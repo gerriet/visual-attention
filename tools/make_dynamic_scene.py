@@ -9,11 +9,18 @@ visibility. The scorer (eval/dynamic_ior.py) reads that ground truth to decide,
 per frame, which object attention actually landed on.
 
 Deterministic given --seed. numpy + Pillow only (the eval venv has both).
+
+A scene is its seed, and the seeds of confirmatory experiments are kept apart:
+a seed that eval/seed_registry.json reserves for an experiment is generated only
+for that experiment (--experiment, which the studies set through the
+environment when they run with --confirmatory). See eval/seed_registry.py.
 """
 
 import argparse
+import importlib.util
 import json
 import os
+import sys
 
 import numpy as np
 from PIL import Image
@@ -177,8 +184,27 @@ def write_ground_truth(objects, args):
     }
     if args.target is not None:
         gt["target"] = args.target  # additive: the search target's object id (M17)
+    if args.experiment:
+        gt["experiment"] = args.experiment  # additive: the confirmatory experiment the scene was generated for
     with open(os.path.join(args.out, "gt.json"), "w") as fh:
         json.dump(gt, fh, indent=2)
+
+
+def seed_refusal(seed, experiment):
+    """Why this seed may not be generated (None: it may). The rule and the
+    ledger are eval/seed_registry.py's; the module is loaded by path because
+    tools/ imports nothing else from eval/. A copy of this script without the
+    repository around it checks nothing."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "eval", "seed_registry.py")
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("seed_registry", path)
+    registry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(registry)
+    try:
+        return registry.check_scene(seed, experiment)
+    except (OSError, ValueError) as error:
+        return "the ledger cannot be read: %s" % error
 
 
 def main():
@@ -203,6 +229,9 @@ def main():
                     help="H7 baselines: draw every disk's colour from only N palette colours (1 = all one colour, "
                          "so only continuity carries identity; codes stay distinct); 0 = distinct colours (default)")
     ap.add_argument("--late", type=int, default=0, help="M19: the last N objects arrive during the video")
+    ap.add_argument("--experiment", default=os.environ.get("ATTENTION_EXPERIMENT") or None, metavar="NAME",
+                    help="generate for this confirmatory experiment: the seed must be in its claim "
+                         "(default: $ATTENTION_EXPERIMENT, which a study run with --confirmatory sets)")
     args = ap.parse_args()
 
     if args.colours < 0 or args.colours > len(PALETTE):
@@ -213,6 +242,13 @@ def main():
     if args.target is not None and not (0 <= args.target < args.objects):
         ap.error("--target %d is out of range for --objects %d (ids 0..%d)"
                  % (args.target, args.objects, args.objects - 1))
+
+    refusal = seed_refusal(args.seed, args.experiment)
+    if refusal:
+        # The name may have come from the environment, where it is easy to forget.
+        role = (" for experiment '%s' (--experiment or $ATTENTION_EXPERIMENT)" % args.experiment
+                if args.experiment else "")
+        sys.exit("make_dynamic_scene: seed %d refused%s by eval/seed_registry.json: %s" % (args.seed, role, refusal))
 
     objects = build_scene(args)
     render(objects, args)

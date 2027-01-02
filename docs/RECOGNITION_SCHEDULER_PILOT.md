@@ -446,6 +446,11 @@ Which of the four candidate changes the data support:
    from `ObjectFileStore` (merge, revival, re-identification, duplicate fold:
    SYS-2) should help at least as much. The C++ store should expose those events
    to the label memory. I did not test events the trace does not expose.
+   *Since (2027-01):* the store reports them and the replay can use them
+   (`--events real`). On development seeds the store's own bookkeeping events
+   cut wrong beliefs by less than the inferred rule did. With the box jumps of
+   that rule reported as events too, a reset at every event does what the
+   inferred rule did (`docs/IDENTITY_CORE.md`, exploratory).
 4. **A scheduler interface (choose which file to recognise under a budget):
    supported only moderately.** An entropy-gain index beats the simple
    recency rule by 0.05-0.10 knowledge at B = 0.5-2 and beats detect-every-k
