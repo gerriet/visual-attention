@@ -148,23 +148,101 @@ with `event_relaxation: 1` and on 48% with `0`; with persistent identity added,
 on 18% and 62%. Which of the two is more often right needs ground truth. The
 default of 1 is the pilot's, measured where events are rare.
 
+## Against the vote counter, with real events (exploratory)
+
+The measurement the roadmap asks for, as a first pass. It is exploratory: the
+scenes are development seeds 0 to 9 of the pilot's four cells (40 scenes per
+tracker), nothing was predicted beforehand, and no block was claimed. The
+recogniser is the pilot's simulated one, and the beliefs are replayed by
+`eval/recognition_scheduler.py` over the tracker's real output; its
+`Posterior` is the class the C++ belief is pinned to. The replay can now reset
+a belief on the store's own events instead of inferring them:
+
+```bash
+eval/recognition_scheduler.py --seed0 0 --seeds 10 --events inferred --out results/identity_core_dev
+eval/recognition_scheduler.py --seed0 0 --seeds 10 --events real --out results/identity_core_dev
+```
+
+**How often each signal fires**, per file-frame:
+
+| tracker | store event | inferred rule | inferred only | store only |
+| --- | --- | --- | --- | --- |
+| persistent identity | 4.4% | 10.8% | 6.7% | 0.3% |
+| position only | 2.3% | 9.2% | 6.9% | 0.0% |
+
+**Results at one call per frame.** `q0` is the recogniser's accuracy on a
+fully covered object. Differences are paired over scenes, with a 95% bootstrap
+interval. "wrong" and "knowledge" are the pilot's measures; the vote counter
+and the posterior do not claim at equal rates, so a lower wrong-belief rate is
+in part a lower claim rate.
+
+Wrong-belief rate:
+
+| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, real | real − vote counter | real − inferred |
+|---|---|---|---|---|---|---|---|---|
+| persistent identity | round-robin | 0.6 | 0.285 | 0.106 | 0.031 | 0.075 | -0.210 [-0.239, -0.181] | +0.044 [+0.037, +0.051] |
+| persistent identity | round-robin | 0.9 | 0.294 | 0.164 | 0.131 | 0.172 | -0.122 [-0.145, -0.099] | +0.041 [+0.027, +0.057] |
+| persistent identity | identification | 0.6 | 0.397 | 0.057 | 0.019 | 0.043 | -0.354 [-0.389, -0.319] | +0.024 [+0.018, +0.031] |
+| persistent identity | identification | 0.9 | 0.382 | 0.087 | 0.029 | 0.067 | -0.315 [-0.352, -0.279] | +0.038 [+0.031, +0.046] |
+| position only | round-robin | 0.6 | 0.292 | 0.097 | 0.029 | 0.080 | -0.212 [-0.237, -0.189] | +0.051 [+0.043, +0.061] |
+| position only | round-robin | 0.9 | 0.320 | 0.189 | 0.131 | 0.201 | -0.119 [-0.168, -0.067] | +0.070 [+0.047, +0.093] |
+| position only | identification | 0.6 | 0.418 | 0.083 | 0.023 | 0.073 | -0.346 [-0.385, -0.305] | +0.049 [+0.040, +0.059] |
+| position only | identification | 0.9 | 0.466 | 0.171 | 0.055 | 0.147 | -0.319 [-0.352, -0.283] | +0.092 [+0.076, +0.110] |
+
+Knowledge:
+
+| tracker | policy | q0 | vote counter | posterior | + reset, inferred | + reset, real | real − vote counter | real − inferred |
+|---|---|---|---|---|---|---|---|---|
+| persistent identity | round-robin | 0.6 | 0.442 | 0.339 | 0.184 | 0.242 | -0.200 [-0.232, -0.169] | +0.058 [+0.048, +0.069] |
+| persistent identity | round-robin | 0.9 | 0.521 | 0.605 | 0.557 | 0.593 | +0.072 [+0.045, +0.099] | +0.036 [+0.026, +0.047] |
+| persistent identity | identification | 0.6 | 0.451 | 0.124 | 0.076 | 0.099 | -0.352 [-0.405, -0.300] | +0.023 [+0.018, +0.029] |
+| persistent identity | identification | 0.9 | 0.539 | 0.258 | 0.176 | 0.218 | -0.321 [-0.371, -0.271] | +0.041 [+0.034, +0.050] |
+| position only | round-robin | 0.6 | 0.256 | 0.216 | 0.180 | 0.210 | -0.045 [-0.058, -0.033] | +0.030 [+0.022, +0.039] |
+| position only | round-robin | 0.9 | 0.316 | 0.513 | 0.543 | 0.544 | +0.228 [+0.208, +0.247] | +0.001 [-0.008, +0.010] |
+| position only | identification | 0.6 | 0.302 | 0.141 | 0.114 | 0.136 | -0.166 [-0.207, -0.125] | +0.022 [+0.018, +0.027] |
+| position only | identification | 0.9 | 0.377 | 0.311 | 0.270 | 0.307 | -0.071 [-0.112, -0.030] | +0.037 [+0.031, +0.043] |
+
+What this shows, over 0.5, 1 and 2 calls per frame, two policies, two values
+of `q0` and both trackers (24 cells):
+
+1. **Against the vote counter, the posterior with resets on store events is
+   wrong less often** in 23 cells, by 0.03 to 0.45; in one the difference is
+   +0.003 [-0.044, +0.052]. The `identification` policy with the vote counter
+   is wrong on 25% to 55% of object-frames, with the posterior on 3% to 15%.
+2. **It also knows less in most cells.** Knowledge is clearly higher only
+   with round-robin at `q0` 0.9 (+0.07 to +0.08 with persistent identity,
+   +0.21 to +0.24 with position only). With `q0` 0.6, and with
+   `identification` at either value, the vote counter holds more correct
+   claims, by up to 0.36, except in two cells where the two cannot be told
+   apart. A claim at probability 0.7 takes more agreeing results than two
+   votes, and `identification` stops looking at a file it has settled.
+3. **The store's events carry a part of what the inferred rule did.** Against
+   the posterior without resets, resets on store events cut the wrong-belief
+   rate by 0.003 to 0.032 in 20 cells and raise it by about 0.01 in four
+   (round-robin, `q0` 0.9, one and two calls per frame). The inferred rule cut
+   it by 0.002 to 0.132. With resets on store events the belief is wrong more
+   often than with the inferred rule in all 24 cells (+0.014 to +0.102) and
+   knows more in 22 (in one the two are equal, in one it knows less).
+
+The reading of point 3 is an inference, not a measurement: the inferred rule
+fires on about 7% of file-frames where the store reports nothing, a file that
+is unseen for a frame or whose box jumps while the store's bookkeeping of it
+does not change. If a file moves to another object there, no event says so.
+The pilot's conclusion that a real event "should help at least as much" as the
+inferred one (`docs/RECOGNITION_SCHEDULER_PILOT.md`, conclusion 3) is not
+supported on these scenes.
+
 ## Not done
 
-The measurement the roadmap asks for (wrong-belief rate and knowledge at 0.5
-to 2 calls per frame, against the vote counter, with real events) has not been
-run. `eval/recognition_scheduler.py` still infers events from gaps and jumps
-of a file's box. To use the real ones it needs three changes:
-
-1. Traces written with `belief.model: posterior`, which is what puts `events`
-   into `state.json`. The harness picks a tracker as a profile plus flags
-   (`TRACKERS`), and no flag sets the key, so either two profiles that add the
-   block to `configs/attend.yaml` and `configs/attend_identity.yaml`, or a
-   command-line flag. The key does not change which files the tracker makes
-   when no processor runs.
-2. `read_trace()` keeps each frame's `events`, and the trace cache gets a new
-   key so that traces without them are not reused.
-3. `prepare()` sets `Cand.event` from the labels in that frame's `events`. The
-   inferred rule should stay as a second column, so that the run also reports
-   how often the two agree.
-
-Also open: the live overlay shows the vote counter's label in both modes.
+- A confirmatory run. It needs a prediction written first and a claimed block
+  of seeds (`eval/README.md`, "Scene seeds").
+- The belief in the system's own loop against ground truth: the replay uses
+  the Python class, and `--attend` with a real recogniser was only counted,
+  not scored.
+- The store does not report discontinuities (a file unseen for a frame, a
+  jump in size or position). Point 3 above says that is where most of the
+  wrong beliefs come from; whether they become events or raise the hazard is
+  open, and the default `event_relaxation: 1` should be judged after that.
+- `identification` still ranks the files that are not settled by their
+  inspection count.
+- The live overlay shows the vote counter's label in both modes.

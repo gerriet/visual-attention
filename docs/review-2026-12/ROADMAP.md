@@ -7,7 +7,10 @@ two weeks, L is more.
 taken and their results are in the normal documentation
 ([README.md](README.md) lists where). The direction is chosen: the allocation
 result first, the video-language result later
-([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Step 1 is done. Step 2 is next.
+([`docs/V3_ROADMAP.md`](../V3_ROADMAP.md)). Step 1 is done. Step 2 is
+started: the label posterior, the store's events and the version are in the
+system as an opt-in, with a first exploratory measurement
+([`docs/IDENTITY_CORE.md`](../IDENTITY_CORE.md)).
 
 ## What the review changes about the picture
 
