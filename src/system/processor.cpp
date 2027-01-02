@@ -397,6 +397,9 @@ Annotation run_processor(const Processor& processor, const ObjectFile& object, c
   Annotation a = processor.process(object, roi);
   const auto t1 = std::chrono::high_resolution_clock::now();
   a.frame = frame;
+  // The request was made for this version of the file. Here, and not where the
+  // result is recorded: that is the place a later answer would lose it.
+  a.object_version = object.version;
   if (a.pixels == 0) // processors that internally rescale report their own count
   {
     a.pixels = static_cast<long long>(roi.total());

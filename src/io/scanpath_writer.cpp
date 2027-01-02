@@ -144,6 +144,24 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
           << "\", \"confidence\": " << format_float(o.labels.best_confidence())
           << ", \"votes\": " << o.labels.best_count() << ", \"inspections\": " << o.labels.inspections << "}";
     }
+    // With a label posterior (attention_system.belief): what the file claims
+    // at stream end, with its probability, and the probability of "no object".
+    const system::LabelBelief::Params& belief = sys.config().object_store.belief;
+    if (belief.enabled)
+    {
+      const std::string claimed = o.belief.claimed(belief);
+      out << ", \"version\": " << o.version << ", \"belief\": {\"claim\": ";
+      if (claimed.empty())
+      {
+        out << "null";
+      }
+      else
+      {
+        out << "\"" << escape_json(claimed)
+            << "\", \"probability\": " << format_float(static_cast<float>(o.belief.probability(belief, claimed)));
+      }
+      out << ", \"none\": " << format_float(static_cast<float>(o.belief.probability_none(belief))) << "}";
+    }
     out << "}";
     if (i + 1 < objects.size())
     {
@@ -170,6 +188,11 @@ void ScanpathWriter::write(const system::AttentionSystem& sys, const std::string
       if (a.roi.area() > 0)
       {
         out << ", \"roi\": [" << a.roi.x << ", " << a.roi.y << ", " << a.roi.width << ", " << a.roi.height << "]";
+      }
+      // With a label posterior: the version of the file the request was made for.
+      if (sys.config().object_store.belief.enabled && a.object_label >= 0 && a.object_version >= 0)
+      {
+        out << ", \"version\": " << a.object_version;
       }
       out << ", \"detections\": [";
       for (size_t d = 0; d < a.detections.size(); ++d)

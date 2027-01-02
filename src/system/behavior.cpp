@@ -87,6 +87,10 @@ void Exploration::reset()
 
 bool Identification::is_settled(const ObjectFile& file) const
 {
+  if (params_.belief.enabled)
+  {
+    return file.belief.settled(params_.belief);
+  }
   const bool labeled =
       file.labels.best_count() >= params_.min_votes && file.labels.best_confidence() >= params_.confidence;
   const bool given_up = file.labels.inspections >= params_.max_inspections;

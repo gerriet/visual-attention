@@ -72,6 +72,87 @@ struct LabelMemory
 };
 
 /**
+ * LabelBelief: what an object file believes its object to be, as a probability.
+ * The alternative to reading LabelMemory's vote counts (opt-in,
+ * attention_system.belief.model: posterior).
+ *
+ * The states are the labels recognition has returned for this file, the labels
+ * of the vocabulary it has not returned (kept as one pool: nothing tells them
+ * apart, so they share their mass equally), and "no object here". A result
+ * updates the belief by Bayes' rule with the likelihood of
+ * eval/recognition_scheduler.py (docs/RECOGNITION_SCHEDULER_PILOT.md), so that
+ * the pilot's measurements and this code describe one model:
+ *
+ *   result "label j, confidence c", with q = reliability * c
+ *     object is j          (1 - miss_rate) * q
+ *     object is another    (1 - miss_rate) * (1 - q) / (n - 1)
+ *     no object            miss_rate / n
+ *   result "nothing found"
+ *     any object           miss_rate
+ *     no object            1 - miss_rate
+ *
+ * A result with a low confidence is therefore evidence against its own label,
+ * and an inspection that finds nothing is evidence for "no object": the two
+ * things a vote count cannot express. Between results the belief relaxes
+ * toward the prior at `hazard` per frame, because the file may no longer be on
+ * the object it was on; a tracking event relaxes it at once.
+ *
+ * Where it differs from the pilot: the pilot knows the identities of a scene
+ * in advance. Here the number of labels is the `vocabulary` parameter, and a
+ * label beyond it enlarges the vocabulary by one (its prior mass is taken from
+ * the other states in proportion).
+ *
+ * Invariant (after any call that takes Params): the probabilities are >= 0 and
+ * sum to 1; `vocabulary` >= the number of labels seen.
+ *
+ * Precondition on Params, checked where a profile is read
+ * (AttentionSystem::apply_config_yaml): the prior claims nothing, that is
+ * (1 - null_prior) / vocabulary < claim and null_prior < claim. Otherwise
+ * forgetting, which leads back to the prior, could never give a claim up.
+ */
+struct LabelBelief
+{
+  struct Params
+  {
+    bool enabled = false;          // model: posterior. Off: the store keeps no belief
+    int vocabulary = 8;            // n: how many labels the recognisers can return
+    double null_prior = 0.1;       // prior mass on "this file is on no object"
+    double miss_rate = 0.1;        // P(nothing found | an object), and the mass of a label found on no object
+    double hazard = 0.02;          // relaxation toward the prior, per frame
+    double claim = 0.7;            // probability a state needs to be claimed
+    double reliability = 1.0;      // a result of confidence c is right with probability reliability * c
+    double event_relaxation = 1.0; // relaxation at a tracking event: 1 forgets, 0 ignores events
+  };
+
+  std::map<std::string, double> labels; // P(the object is <label>), for the labels returned so far
+  double unseen = 0.0;                  // total mass on the vocabulary's other labels
+  double none = 0.0;                    // P(no object here)
+  int vocabulary = 0;                   // n in use; 0 = no call yet, the belief is the prior
+  int frame = -1;                       // the frame the belief is relaxed up to; -1 = not started
+  int observations = 0;                 // results taken in since the belief last stood at the prior
+
+  /// A recognition result. An empty `label` is "nothing found".
+  void observe(const Params& params, const std::string& label, double confidence);
+  /// Relax toward the prior by the frames that passed since the last call
+  /// (exactly `frame - this->frame` steps of p <- (1 - hazard) p + hazard prior).
+  void advance(const Params& params, int frame);
+  /// One relaxation by `amount` in [0, 1]: what a tracking event does.
+  void relax(const Params& params, double amount);
+  /// The label whose probability is at least params.claim, or "".
+  std::string claimed(const Params& params) const;
+  /// P(the object is `label`); for a label never returned, its share of the pool.
+  double probability(const Params& params, const std::string& label) const;
+  /// P(no object here), also before the first call.
+  double probability_none(const Params& params) const;
+  /// Nothing more to learn for now: a label is claimed, or "no object" is.
+  bool settled(const Params& params) const;
+
+ private:
+  void start(const Params& params);
+  void to_prior(const Params& params);
+};
+
+/**
  * ObjectFile: the symbolic record of one attended object, persisting across
  * frames (thesis §7.2, Fig. 7.1). It binds object-based and spatial
  * information so the second selection stage can operate on symbols alone.
@@ -113,7 +194,16 @@ struct ObjectFile
   // both predecessors until their features decide which of them it is.
   std::vector<int> merged_from;
   LabelMemory labels; // accumulated semantic identity (M13)
-  float value = 0.0f; // selection-history / reward value (M17); decays
+  // The same evidence as a probability; only kept when the store's
+  // Config::belief is enabled, otherwise it stays at its initial value.
+  LabelBelief belief;
+  // Counts the tracking events of this file (see ObjectFileStore::Event): it
+  // changes whenever the file may have moved to another object. A recognition
+  // request carries the version it was made for, and a result that comes back
+  // for an older version is about what the file used to be.
+  int version = 0;
+  int last_event_frame = -1; // frame of the latest tracking event; -1 = none
+  float value = 0.0f;        // selection-history / reward value (M17); decays
 
   bool ever_selected() const { return last_selected_frame >= 0; }
 
@@ -162,9 +252,30 @@ class ObjectFileStore
     Thesis
   };
 
+  /// What the store did to a file's identity on a frame. Each one is a reason
+  /// to doubt what was learned about the file before.
+  struct Event
+  {
+    enum class Kind
+    {
+      Merge,            // two files became one cluster: a new file, or a predecessor continued after the merge
+      Revival,          // an inactive file was taken up again by position or features
+      Reidentification, // persistent identity: an inactive file was taken up again by appearance
+      DuplicateFold     // persistent identity: a look-alike file was folded into this one
+    };
+    Kind kind = Kind::Revival;
+    int frame = 0;
+    int label = 0;  // the file the event happened to
+    int other = -1; // the second file involved (merged or folded in), -1 = none
+  };
+  static const char* event_name(Event::Kind kind);
+
   struct Config
   {
     Rule rule = Rule::Position;
+    // The label posterior (see LabelBelief). Off by default: files then carry
+    // vote counts only, and no output changes.
+    LabelBelief::Params belief;
     // Thesis rule: feature distances (L2 over feature means, each in [0, 1])
     // closer than this count as equal; an inactive file is a candidate for
     // revival below feature_gate.
@@ -257,6 +368,19 @@ class ObjectFileStore
   // No-ops if the label is not active.
   void record_inspection(int label);
   void add_label_vote(int label, const std::string& class_label, float confidence);
+  // One recognition result on a file, as the system records it: the inspection,
+  // the vote if `class_label` is not empty, and with Config::belief enabled the
+  // update of the posterior ("nothing found" included).
+  // `version` is the file's version when the request was made, -1 if the caller
+  // does not track it. A result for an older version is dropped: it describes
+  // the object the file was on before a tracking event, and counting it would
+  // bind that object's label to this one.
+  // Returns whether the result was recorded (false: no such active file, or stale).
+  bool record_result(int label, const std::string& class_label, float confidence, int version = -1);
+  // Results dropped as stale since reset().
+  int stale_results() const { return stale_results_; }
+  // The tracking events of the latest update().
+  const std::vector<Event>& events() const { return events_; }
 
   // Selection-history / value (M17): add value to a file (selection
   // facilitation, or an external reward such as a target match), and the
@@ -299,8 +423,14 @@ class ObjectFileStore
   // otherwise both would persist, alternate, and object-based IOR would
   // inhibit the object one file at a time.
   void merge_duplicates();
+  // Record a tracking event on `file`: a new version, and with the belief
+  // enabled its relaxation toward the prior.
+  void note_event(ObjectFile& file, Event::Kind kind, int frame, int other = -1);
 
   Config config_;
+  std::vector<Event> events_;
+  int stale_results_ = 0;
+  int frame_ = 0; // frame of the latest update(): merge_duplicates() has no frame of its own
   std::vector<ObjectFile> active_;
   std::vector<ObjectFile> inactive_; // stack-like: revived by later clusters
   int next_label_ = 1;

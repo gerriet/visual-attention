@@ -36,7 +36,11 @@ struct Detection
  */
 struct Annotation
 {
-  int object_label = -1;             // the object file this annotates (-1 == whole frame)
+  int object_label = -1; // the object file this annotates (-1 == whole frame)
+  // The file's version when the processor was asked (ObjectFile::version), set
+  // by run_processor(); -1 if the annotation was made another way. A result for
+  // an older version is not recorded on the file.
+  int object_version = -1;
   std::string processor;             // which processor produced this
   std::string label;                 // short text drawn on the overlay
   std::string detail;                // longer description (logged / tooltip)

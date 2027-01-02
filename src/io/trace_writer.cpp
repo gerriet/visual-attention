@@ -90,7 +90,37 @@ void write_field_map(const cv::Mat& field, const fs::path& path)
   }
 }
 
-void write_object(std::ostream& out, const system::ObjectFile& file, bool active, int trajectory_points)
+// The label posterior of a file, for outputs: the claimed label (null while
+// nothing is claimed), the probability of every label returned so far, of "no
+// object" and of the vocabulary's other labels together.
+void write_belief(std::ostream& out, const system::ObjectFile& file, const system::LabelBelief::Params& params)
+{
+  const std::string claimed = file.belief.claimed(params);
+  out << "{\"claim\": ";
+  if (claimed.empty())
+  {
+    out << "null";
+  }
+  else
+  {
+    out << "\"" << escape_json(claimed) << "\"";
+  }
+  out << ", \"p\": {";
+  bool first = true;
+  for (const auto& entry : file.belief.labels)
+  {
+    out << (first ? "" : ", ") << "\"" << escape_json(entry.first) << "\": " << num(entry.second);
+    first = false;
+  }
+  out << "}, \"none\": " << num(file.belief.probability_none(params))
+      << ", \"unseen\": " << num(file.belief.vocabulary == 0 ? 1.0 - params.null_prior : file.belief.unseen)
+      << ", \"observations\": " << file.belief.observations << "}";
+}
+
+// `belief`: the store's belief parameters when it keeps a posterior, else null;
+// the fields that exist only with a posterior are then left out.
+void write_object(std::ostream& out, const system::ObjectFile& file, bool active, int trajectory_points,
+                  const system::LabelBelief::Params* belief)
 {
   out << "    {";
   out << "\"label\": " << file.label;
@@ -141,6 +171,11 @@ void write_object(std::ostream& out, const system::ObjectFile& file, bool active
   if (file.labels.inspections > 0)
   {
     out << ", \"inspections\": " << file.labels.inspections;
+  }
+  if (belief != nullptr)
+  {
+    out << ", \"version\": " << file.version << ", \"belief\": ";
+    write_belief(out, file, *belief);
   }
   out << "}";
 }
@@ -246,6 +281,28 @@ void TraceWriter::write_frame(const system::AttentionSystem& sys)
         << focus->bbox.height << "], \"saliency\": " << num(focus->saliency) << "},\n";
   }
 
+  // With a label posterior: what the tracker did to file identities on this
+  // frame. A reader that replays recognition over a trace needs these as they
+  // happened; without them it can only infer them from labels that jump.
+  const system::LabelBelief::Params* belief =
+      sys.config().object_store.belief.enabled ? &sys.config().object_store.belief : nullptr;
+  if (belief != nullptr)
+  {
+    out << "  \"events\": [";
+    const auto& events = sys.object_store().events();
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+      out << (i ? ", " : "") << "{\"kind\": \"" << system::ObjectFileStore::event_name(events[i].kind)
+          << "\", \"label\": " << events[i].label;
+      if (events[i].other >= 0)
+      {
+        out << ", \"other\": " << events[i].other;
+      }
+      out << "}";
+    }
+    out << "],\n";
+  }
+
   out << "  \"objects\": [\n";
   bool first = true;
   for (const auto& file : sys.active_files())
@@ -254,7 +311,7 @@ void TraceWriter::write_frame(const system::AttentionSystem& sys)
     {
       out << ",\n";
     }
-    write_object(out, file, true, options_.trajectory_points);
+    write_object(out, file, true, options_.trajectory_points, belief);
     first = false;
   }
   if (options_.inactive_objects)
@@ -265,7 +322,7 @@ void TraceWriter::write_frame(const system::AttentionSystem& sys)
       {
         out << ",\n";
       }
-      write_object(out, file, false, options_.trajectory_points);
+      write_object(out, file, false, options_.trajectory_points, belief);
       first = false;
     }
   }
