@@ -40,6 +40,9 @@ effect.
 | The code of the review's experiments is in the repository | ["Where the experiment code is"](#where-the-experiment-code-is), below |
 | A run is described by its outputs: git revision, build, command line, seed and the resolved configuration with its hash in every result, scanpath and trace file and beside the pictures of the other modes; the matching record in the study summaries, and `--resume` stops across a changed binary or profile | [`docs/INTERCHANGE_FORMAT.md`](../INTERCHANGE_FORMAT.md), "Provenance"; [`eval/README.md`](../../eval/README.md) |
 | The profile decides: the second stage's choices are profile keys, and a key without effect in the mode is refused | "Profiles" in the top-level README; [`docs/FIXES_2026-12.md`](../FIXES_2026-12.md), under SYS-1 |
+| A ledger of scene seeds: a confirmatory experiment claims a block nothing has used, and its run takes only those seeds from a committed checkout. The blocks this review spent are in it | [`eval/README.md`](../../eval/README.md), "Scene seeds"; the ledger is `eval/seed_registry.json` |
+| The tests that could not fail are repaired, each seen to fail under a change to the code it guards | [`docs/FIXES_2026-12.md`](../FIXES_2026-12.md), "Since (2027-01): the tests that could not fail" |
+| Rules for every new experiment: a chance floor at an identical budget, a tuned engineering baseline, an oracle, the controller's cost on the same axis, and scenes where identity cannot be read from appearance | [`docs/HYPOTHESIS_CLOSURE_PLAN.md`](../HYPOTHESIS_CLOSURE_PLAN.md), "Rules for every new experiment"; `CONTRIBUTING.md` |
 
 All experiments of the review are exploratory: one session, analysis choices
 made along the way, seed blocks that are now spent. None has been repeated as a
@@ -58,7 +61,8 @@ confirmatory run.
 - The label memory is a vote counter that never reopens a settled label, and
   nothing detects that a recognised label no longer describes the tracked
   object.
-- Several tests would pass with the feature broken.
+- The repaired tests leave parts of the recognition loop uncovered, and six
+  expected failures mark defects that are still open.
 - Below the level of the mode a key can still be set and ignored, for example
   a peak parameter the chosen selection strategy does not read.
 
@@ -112,10 +116,9 @@ recognition.
 
 ### What to do next → [ROADMAP.md](ROADMAP.md)
 
-In one line: finish the guard rails for experiments, replace the vote counter
-by a belief, give the second stage real objects, and only then build the
-scheduler and measure the claim the project is about, with the controller on
-the bill.
+In one line: replace the vote counter by a belief, give the second stage real
+objects, and only then build the scheduler and measure the claim the project
+is about, with the controller on the bill.
 
 ## Where the experiment code is
 
@@ -137,22 +140,13 @@ The scripts for the H4 checks and for the noise-frame table are in
 
 ## Seed blocks and data the review spent
 
-A confirmatory run must not reuse these.
-
-| Block | Used by |
-|---|---|
-| seeds 6000–6029 | scheduler pilot (four scene cells each) |
-| seeds 7000–7029 | H1 robustness (16 cells) |
-| seeds 9000–9029 | H7 baselines (all cells) |
-| DAVIS 2017 validation, the 17 sequences with two or more objects | H9 oracle (the same set the published DAVIS study used) |
-| DAVIS 2017 train, the 32 sequences with two or more objects that the published study had not touched | H9 oracle, secondary analysis |
-| MIT1003, all 1003 stimuli | H4 rescoring (already used by the project) |
-
-Development seeds 0–9 were used for tuning throughout. The H2 controls ran on
-six MOT15 training sequences and `vtest.avi`, and the real-footage check on ten
-clips from CAVIAR, changedetection.net and Terravic; all of that is
-development data. None of the datasets is in the repository, and neither are
-the result files behind the tables ([appendix/](appendix/)).
+A confirmatory run must not reuse them. They are in the ledger,
+`eval/seed_registry.json` (`eval/seed_registry.py` prints it): the seed blocks
+6000–6029, 7000–7029 and 9000–9029, which a confirmatory run is now refused
+on, and the data sets (the multi-object DAVIS 2017 sequences of both splits,
+MIT1003, the MOT15 and real-footage clips), which are listed there and not
+checked by a program. None of the datasets is in the repository, and neither
+are the result files behind the tables ([appendix/](appendix/)).
 
 ## How far to trust it
 

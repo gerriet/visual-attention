@@ -99,6 +99,9 @@ standing bar, and it is strict on purpose (`docs/HYPOTHESIS_CLOSURE_PLAN.md`):
 
 1. Mechanisms and knobs are tuned on development seeds only. The confirmatory
    run uses fresh seeds, touched once, with the config committed beforehand.
+   The seeds in use are in a ledger, `eval/seed_registry.json`: claim a fresh
+   block, commit the claim, and run the study with `--confirmatory NAME`
+   (`eval/README.md`, "Scene seeds").
 2. The prediction is written down *before* the run, including what would refute
    it.
 3. Paired statistics over the independent unit (scenes or images), with a
@@ -109,6 +112,19 @@ standing bar, and it is strict on purpose (`docs/HYPOTHESIS_CLOSURE_PLAN.md`):
 6. One command reproduces the table.
 7. **The README quotes a number only after its confirmatory run.** Where a
    result stands is one table: `docs/STATUS.md`.
+
+Every new experiment, exploratory ones included, also has:
+
+8. a chance floor at an identical budget;
+9. the plainest engineering baseline, tuned as carefully as the model's own arm;
+10. an oracle, so the distance to the best possible is known;
+11. the controller's cost on the same axis as the saving it buys;
+12. in synthetic scenes, objects whose identity cannot be read from their
+    appearance.
+
+Each of these would have caught a finding of the December 2026 review; the
+closure plan says which. A claim in the seed registry records how the
+experiment answers them, before it runs.
 
 Negative results are kept and reported. Several are load-bearing here.
 

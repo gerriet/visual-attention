@@ -1,13 +1,16 @@
 // Tests for the kalman-mot selection backend (docs/SELECTION_BACKENDS.md, B):
 // detection + Kalman tracking as an alternative to the neural field. Behavioral
-// checks — still-image detection, moving-blob tracking, object-based IOR, and
-// occlusion coasting — plus the registry path.
+// checks — still-image detection, tracking of a moving blob (position, identity
+// across frames, prediction through an occlusion), object-based IOR — plus the
+// registry path.
 
 #include "attention/core/run_state.h"
 #include "attention/selection/kalman_mot_selection.h"
 #include "attention/selection/selection_strategy.h"
 #include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
 #include <opencv2/opencv.hpp>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 using namespace attention;
@@ -63,23 +66,118 @@ TEST_CASE("kalman-mot returns nothing on an empty map", "[selection][kalman-mot]
   CHECK(sel.select(cv::Mat::zeros(100, 100, CV_32F), state).empty());
 }
 
-TEST_CASE("kalman-mot follows a moving blob across frames", "[selection][kalman-mot]")
+// The three tests below need the tracker. A position within the blob's radius,
+// which is all an earlier test asked for, is also met by a filter without a
+// velocity term and by a tracker that starts a new track on every frame. Each
+// test here fails for at least one of those two.
+
+TEST_CASE("kalman-mot reports a moving blob where it is, not where it was", "[selection][kalman-mot]")
 {
+  // The reported position is the filter's state. Without the velocity term it
+  // trails a blob moving 8 px per frame by 5 px after one frame and by 11 px
+  // after four. The constant-velocity filter has the velocity after its first
+  // association (large initial velocity variance) and is on the blob from then.
   selection::KalmanMotSelection::Params p;
   p.object_ior = false; // keep the blob selectable every frame for the check
   selection::KalmanMotSelection sel(selection::SelectionParams{}, p);
   core::RunState state;
 
-  for (int f = 0; f < 5; ++f)
+  for (int f = 0; f < 6; ++f)
   {
-    const int cx = 30 + 8 * f; // moves right 8 px/frame
+    const int cx = 30 + 8 * f;
     cv::Mat m = blob_map({200, 120}, {{cx, 60}});
     state.frame_index = f;
     auto peaks = sel.select(m, state);
     REQUIRE(peaks.size() == 1);
-    CHECK(std::abs(peaks[0].location.x - cx) <= 12);
-    CHECK(std::abs(peaks[0].location.y - 60) <= 12);
+    INFO("frame " << f);
+    CHECK(std::abs(peaks[0].location.x - cx) <= 1); // rounding to the pixel grid, no more
+    CHECK(std::abs(peaks[0].location.y - 60) <= 1);
   }
+}
+
+TEST_CASE("kalman-mot inhibition of return follows a moving blob", "[selection][kalman-mot]")
+{
+  // The inhibition tag sits on the track, so it says whether the blob of this
+  // frame is the track of the last one. Returns the frames on which the blob
+  // was selected.
+  auto selected_frames = [](double max_assoc_dist)
+  {
+    selection::KalmanMotSelection::Params p;
+    p.object_ior = true;
+    p.ior_frames = 4;
+    p.max_assoc_dist = max_assoc_dist;
+    selection::KalmanMotSelection sel(selection::SelectionParams{}, p);
+    core::RunState state;
+    std::vector<int> frames;
+    for (int f = 0; f < 9; ++f)
+    {
+      cv::Mat m = blob_map({200, 120}, {{30 + 8 * f, 60}});
+      state.frame_index = f;
+      const auto peaks = sel.select(m, state);
+      REQUIRE(peaks.size() <= 1);
+      if (!peaks.empty())
+      {
+        frames.push_back(f);
+      }
+    }
+    return frames;
+  };
+
+  // One track over 64 px of travel: selected, inhibited for the refractory
+  // window, selected again.
+  CHECK(selected_frames(40.0) == std::vector<int>{0, 4, 8});
+
+  // The control: with a gate below the 8 px step nothing is associated, every
+  // frame starts a track that has never been selected, and the blob is
+  // fixated on all nine. So the pattern above is the association's doing.
+  CHECK(selected_frames(4.0) == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8});
+}
+
+TEST_CASE("kalman-mot re-acquires a hidden moving blob where its velocity carried it", "[selection][kalman-mot]")
+{
+  // A blob moving 12 px per frame is seen on frames 0-3, hidden on 4-7 and
+  // back on frame 8. By then it is 60 px from where it was last seen, outside
+  // the 40 px gate: only a track that coasted on at the blob's velocity is
+  // there to take it. The inhibition tag, longer than the sequence, shows
+  // which happened: the old track is still inhibited, a new one is not.
+  selection::KalmanMotSelection::Params p;
+  p.object_ior = true;
+  p.ior_frames = 30;
+  p.max_assoc_dist = 40.0;
+  p.max_age = 15;
+  const cv::Size size(220, 120);
+  const cv::Mat hidden = cv::Mat::zeros(size, CV_32F);
+
+  // Returns the selection on frame 8, with the blob back at `return_x`.
+  auto on_return = [&](int return_x)
+  {
+    selection::KalmanMotSelection sel(selection::SelectionParams{}, p);
+    core::RunState state;
+    for (int f = 0; f < 4; ++f)
+    {
+      state.frame_index = f;
+      const auto peaks = sel.select(blob_map(size, {{30 + 12 * f, 60}}), state);
+      REQUIRE(peaks.size() == (f == 0 ? 1u : 0u)); // selected once, then inhibited while it moves
+    }
+    for (int f = 4; f < 8; ++f)
+    {
+      state.frame_index = f;
+      REQUIRE(sel.select(hidden, state).empty());
+    }
+    state.frame_index = 8;
+    return sel.select(blob_map(size, {{return_x, 60}}), state);
+  };
+
+  // On its course (30 + 12 * 8): the coasting track takes it, still inhibited.
+  CHECK(on_return(126).empty());
+
+  // The control: back where it was last seen, as if it had stopped behind the
+  // occluder. The track has moved on by 60 px, so this is a new object and is
+  // fixated. Without it, "nothing selected" would also pass for a tracker
+  // that takes back any blob anywhere.
+  const auto stopped = on_return(66);
+  REQUIRE(stopped.size() == 1);
+  CHECK(std::abs(stopped[0].location.x - 66) <= 1);
 }
 
 TEST_CASE("kalman-mot object-based IOR suppresses revisits to a static object", "[selection][kalman-mot]")

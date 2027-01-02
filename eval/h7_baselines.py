@@ -56,6 +56,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dynamic_ior  # noqa: E402
 import vlm_video  # noqa: E402
+import seed_registry  # noqa: E402
 from run_provenance import guard_resume, provenance  # noqa: E402
 from study_common import bootstrap_ci, paired_bootstrap  # noqa: E402
 from vlm_backends import VISUAL_TOKEN_PATCH, MockVLM  # noqa: E402
@@ -524,6 +525,7 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="CI smoke: one tiny scene per colour condition; non-zero exit unless the oracle delivers "
                          "everything, frames-uniform nothing, and same-colour collapses colour-keyed")
+    seed_registry.add_argument(ap)
     args = ap.parse_args()
     if not os.path.exists(args.binary):
         sys.exit("binary not found: %s (build first: cmake --build build)" % args.binary)
@@ -536,7 +538,13 @@ def main():
     # The stages are separate invocations into one directory, each reading what
     # the one before wrote: the history is continued, and a binary that changed
     # between two stages is recorded in it.
-    record = guard_resume(args.out, provenance(args), resume=True, allow_mixed=True)[-1]
+    if args.check:
+        tuning, fresh = [(0, 1)], []
+    else:
+        tuning = [(0, args.dev_seeds)] if args.stage in ("all", "dev", "sweep") else []
+        fresh = [(args.fresh_seed0, args.fresh_seeds)] if args.stage in ("all", "fresh", "report") else []
+    record = seed_registry.guard(provenance(args), fresh, args.confirmatory, development=tuning)
+    record = guard_resume(args.out, record, resume=True, allow_mixed=True)[-1]
 
     if args.check:
         GEOMETRY["frames"] = 16

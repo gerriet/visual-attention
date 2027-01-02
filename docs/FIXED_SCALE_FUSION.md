@@ -304,7 +304,11 @@ little about recognition. Occupancy for `irw01` is a rule, not an annotation.
   (default profile): so the default profile cannot use fixed scale meaningfully.
 - `normalization` selection (`normalization_selection.cpp:50` min-maxes the
   response; its "near-empty frame is rejected" gate sees a stretched map unless
-  fed a fixed-scale one — untested here).
+  fed a fixed-scale one). *Since (2027-01), tested in `test_normalization.cpp`:*
+  behind the first stage of `modern_fixed_scale.yaml` the gate rejects a
+  noise-only frame and finds the disk. Changing only the fusion of
+  `normalization.yaml` to `weighted-mean` is not enough, because its Itti-Koch
+  colour feature stretches its own map.
 - `kalman_mot_selection.cpp` reads min/max of its input itself.
 - `AttentionSystem::segment`: `segment_fraction` (0.35 of the frame's max) is
   still relative to the frame; only `segment_min` gives it an absolute floor.
