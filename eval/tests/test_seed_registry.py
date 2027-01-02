@@ -197,6 +197,40 @@ class TestGuard(unittest.TestCase):
 
 
 
+class TestGuardAndGeneratorAgree(unittest.TestCase):
+    """Both ask the ledger, at different moments: the study once, before it
+    writes, and the generator for every scene. A run the first lets through
+    must not stop at the second."""
+
+    def setUp(self):
+        patches = [mock.patch.dict(os.environ),
+                   mock.patch.object(seed_registry, "_binary_sources_changed", lambda revision: False),
+                   mock.patch.object(seed_registry, "_committed", lambda path: True)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.path = os.path.join(self.tmp, "ledger.json")
+        with open(self.path, "w") as handle:
+            json.dump(ledger(), handle)
+
+    def scene(self, seed):
+        return seed_registry.check_scene(seed, os.environ.get(seed_registry.ENVIRONMENT), self.path)
+
+    def test_every_scene_of_an_accepted_confirmatory_run_is_generated(self):
+        quiet(guard, clean_record(), [(5000, 30)], "open-one", development=[(0, 10)], registry=ledger())
+        self.assertEqual([seed for seed in list(range(5000, 5030)) + list(range(0, 10)) if self.scene(seed)], [])
+        # What the run did not ask for stays closed to it.
+        for seed in (1001, 6000, 8000):
+            self.assertIsNotNone(self.scene(seed), seed)
+
+    def test_every_scene_of_an_accepted_exploratory_run_is_generated(self):
+        quiet(guard, clean_record(), [(1000, 30)], development=[(0, 10), (8000, 5)], registry=ledger())
+        self.assertEqual([seed for seed in [1000, 1029, 0, 9, 8000, 8004] if self.scene(seed)], [])
+        self.assertIn("reserved", self.scene(5000))
+
+
 class TestBinaryCheck(unittest.TestCase):
     def test_it_compares_sources_not_revisions(self):
         head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -215,6 +249,15 @@ class TestBinaryCheck(unittest.TestCase):
         self.assertFalse(seed_registry._committed("docs/no_such_prediction.md"))
         with tempfile.NamedTemporaryFile(dir=os.path.join(REPO, "docs"), suffix=".md") as untracked:
             self.assertFalse(seed_registry._committed(os.path.relpath(untracked.name, REPO)))
+
+    def test_the_working_trees_of_the_repository_are_found(self):
+        listed = subprocess.run(["git", "-C", REPO, "worktree", "list", "--porcelain"], capture_output=True, text=True)
+        if listed.returncode != 0:
+            self.skipTest("not a git checkout")
+        trees = seed_registry._worktrees()
+        self.assertEqual(trees[0], REPO)  # this one first
+        self.assertEqual(len(trees), listed.stdout.count("worktree "))  # and each of them once
+        self.assertEqual(len({os.path.realpath(tree) for tree in trees}), len(trees))
 
 
 class TestCommands(unittest.TestCase):
@@ -299,6 +342,65 @@ class TestCommands(unittest.TestCase):
         # The default block steps over what the outputs contain as well.
         self.run_command(*self.claim())
         self.assertEqual([b["first"] for b in self.blocks() if b.get("experiment") == "new-one"], [10000])
+
+    def test_a_claim_reads_histories_written_before_the_registry(self):
+        # They record the seed arguments and no blocks.
+        os.makedirs(os.path.join(self.results, "old"))
+        with open(os.path.join(self.results, "old", "provenance.json"), "w") as handle:
+            json.dump({"runs": [{"seeds": {"fresh_seed0": 8000, "fresh_seeds": 30, "dev_seed0": 0, "dev_seeds": 10,
+                                           "seed": 7}}]}, handle)
+        message = self.refused(*self.claim("--first", "8020"))
+        self.assertIn("local outputs already contain seeds 8020-8029", message)
+        self.assertEqual(seed_registry._argument_seeds({"seed0": 40, "seeds": 3, "seed": 9, "example_seed": 1}),
+                         [40, 41, 42])
+        self.assertEqual(seed_registry._argument_seeds({"seeds": 30}), [])  # a count alone names no block
+        self.assertEqual(seed_registry._argument_seeds({"seed0": 0, "seeds": 10 ** 9}), [])
+        self.assertEqual(seed_registry._argument_seeds(None), [])
+
+    def test_a_claim_reads_the_results_of_every_working_tree(self):
+        # Results are not in git: a study run in another working tree of the
+        # repository left its scenes there.
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other)
+        scene = os.path.join(other, "results", "scene_8003")
+        os.makedirs(scene)
+        with open(os.path.join(scene, "gt.json"), "w") as handle:
+            json.dump({"schema": "dynamic-scene-gt/v1", "seed": 8003, "objects": []}, handle, indent=2)
+        empty = tempfile.mkdtemp()  # a working tree without results is skipped
+        self.addCleanup(shutil.rmtree, empty)
+        with mock.patch.object(seed_registry, "_worktrees", lambda: [self.tmp, other, empty]):
+            self.assertEqual(seed_registry.default_scan_roots(), [self.results, os.path.join(other, "results")])
+            self.assertIn("local outputs already contain seeds 8003", self.refused(*self.claim("--first", "8000")))
+        self.run_command(*self.claim("--first", "8000"))  # not seen from this tree alone
+        # --results adds a directory to the default ones.
+        with open(self.path, "w") as handle:
+            json.dump(ledger(), handle)
+        self.assertIn("seeds 8003", self.refused(*self.claim("--first", "8000", "--results",
+                                                             os.path.join(other, "results"))))
+
+    def test_the_prediction_is_stored_as_git_knows_it(self):
+        # The run asks git whether the file is committed, by this path.
+        absolute = os.path.join(self.tmp, "docs", "PREDICTION.md")
+        for given in (os.path.join("docs", "..", "docs", "PREDICTION.md"), absolute):
+            with open(self.path, "w") as handle:
+                json.dump(ledger(), handle)
+            argv = self.claim()
+            argv[argv.index("--prediction") + 1] = given
+            self.run_command(*argv)
+            block, = [b for b in self.blocks() if b.get("experiment") == "new-one"]
+            self.assertEqual(block["design"]["prediction"], "docs/PREDICTION.md")
+        with tempfile.NamedTemporaryFile(suffix=".md") as outside:
+            argv = self.claim(experiment="another")
+            argv[argv.index("--prediction") + 1] = outside.name
+            self.assertIn("is not a file of this repository", self.refused(*argv))
+
+    def test_a_block_has_at_least_one_seed(self):
+        for command in (("check", "--first", "5000", "--count", "0"),
+                        ("spend", "--first", "8000", "--count", "0", "--used-by", "x")):
+            with self.assertRaises(SystemExit) as stopped, contextlib.redirect_stderr(io.StringIO()) as err:
+                seed_registry.main(["--registry", self.path] + list(command))
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("at least one seed", err.getvalue())
 
     def test_closing_spends_the_block_and_ends_the_experiment(self):
         self.run_command(*self.claim("--first", "8000"))
@@ -472,10 +574,24 @@ class TestGenerator(unittest.TestCase):
         self.assertEqual(truth["experiment"], "open-one")
 
     def test_an_experiment_gets_no_seed_outside_its_claim(self):
-        for seed in (3, 1001, 8000):  # development, spent, in no block
+        for seed in (1001, 8000):  # spent, in no block
             done, truth = self.generate(seed, environment="open-one")
             self.assertNotEqual(done.returncode, 0, seed)
             self.assertIn("$ATTENTION_EXPERIMENT", done.stderr)  # where the name came from is said
+            self.assertIsNone(truth)
+
+    def test_an_open_experiment_may_tune_on_development_seeds(self):
+        # A confirmatory invocation that tunes first (h7_baselines --stage all,
+        # dynamic_ior_robustness all) generates its development scenes under
+        # the experiment's name too: what the study's check lets through, the
+        # generator has to let through.
+        done, truth = self.generate(3, environment="open-one")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((truth["seed"], truth["experiment"]), (3, "open-one"))
+        # A name without an open claim gets nothing, development seeds included.
+        for name in ("closed-one", "no-such-experiment"):
+            done, truth = self.generate(3, environment=name)
+            self.assertNotEqual(done.returncode, 0, name)
             self.assertIsNone(truth)
 
     def test_other_seeds_are_generated_as_before(self):

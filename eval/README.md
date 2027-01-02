@@ -126,17 +126,20 @@ git commit eval/seed_registry.json
 
 - **What `claim` refuses:** a block that overlaps any block of the ledger; a
   block whose seeds appear in local outputs (every scene's `gt.json` carries
-  its seed, and a study's `provenance.json` the blocks it asked for; `claim`
-  reads `results/` and any `--results DIR`); fewer than 20 seeds; a prediction
-  file that does not exist; a missing answer. Without `--first` it takes the
-  next free thousand.
+  its seed, and a study's `provenance.json` the blocks it asked for, or its
+  seed arguments if it was written before the ledger existed; `claim` reads
+  `results/` of every working tree of the repository and any `--results DIR`);
+  fewer than 20 seeds; a prediction file that does not exist; a missing
+  answer. Without `--first` it takes the next free thousand.
 - **What `--confirmatory NAME` refuses:** a seed outside the claim, with the
   reason for each part (development, spent, another experiment's, not
   claimed); a checkout with uncommitted changes to tracked files; a prediction
   file that is not committed; a binary built from a tree with uncommitted
   changes, or from a revision whose C++ sources differ from the checkout's.
   The revision in the outputs then contains the claim, the prediction and the
-  code that ran. A refused run writes nothing.
+  code that ran. A refused run writes nothing. A study that tunes and confirms
+  in one invocation (`h7_baselines.py --stage all`, `dynamic_ior_robustness.py
+  all`) may use development seeds for the tuning part.
 - **What a run records:** the `seed_registry` entry of its provenance: the
   blocks it asked for, the experiment, and for a confirmatory run the claim
   with its answers. The claim is also printed when the run starts.
@@ -160,6 +163,9 @@ What the registry does not do:
 - It does not know what was looked at. A second confirmatory run of an open
   experiment is accepted, because an experiment may be several invocations.
   Closing it ends that.
+- A claim finds earlier use in the ledger and in outputs it can read. A run
+  whose outputs were deleted, or were written outside `results/` and not named
+  with `--results`, and which nobody recorded with `spend`, is invisible to it.
 - The ledger is a text file. It stops accidents, not intent.
 
 ## Modules

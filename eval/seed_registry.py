@@ -378,7 +378,17 @@ def check_scene(seed, experiment=None, registry_path=None):
     registry_path = registry_path or REGISTRY
     if not os.path.exists(registry_path):
         return None
-    refusals, _ = decide(load(registry_path), [[seed, seed]], experiment or None)
+    registry = load(registry_path)
+    experiment = experiment or None
+    if experiment is not None and open_claims(registry, experiment):
+        # One invocation of a confirmatory experiment may tune on development
+        # seeds before it runs its fresh block (guard(): `development`), and
+        # every scene of it is generated under the experiment's name. Without
+        # this the run would pass guard() and stop at its first tuning scene.
+        (_, _, block), = pieces(registry, [seed, seed])
+        if block is not None and block["state"] == "development":
+            return None
+    refusals, _ = decide(registry, [[seed, seed]], experiment)
     return "; ".join(refusals) if refusals else None
 
 
@@ -406,10 +416,30 @@ def _scene_seed(path):
     return int(found.group(1)) if found else None
 
 
+_MOST_SEEDS = 100000  # of one argument pair; a larger count is not a block of scenes
+
+
+def _argument_seeds(arguments):
+    """The blocks that a study's seed arguments describe: each `<name>seed0`
+    with its `<name>seeds` (--seed0/--seeds, --fresh-seed0/--fresh-seeds, ...).
+    For histories written before the registry existed, which record the
+    arguments and not the blocks. It may name seeds of a study that generated
+    no scenes; a claim then steps past a block that was free, which is the
+    safe side."""
+    seeds = []
+    for key, first in (arguments or {}).items():
+        if not key.endswith("seed0") or isinstance(first, bool) or not isinstance(first, int):
+            continue
+        count = arguments.get(key[:-len("seed0")] + "seeds")
+        if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= _MOST_SEEDS:
+            seeds.extend(range(first, first + count))
+    return seeds
+
+
 def _history_seeds(path):
     """The seeds the invocations in a study's provenance.json asked for, or
-    None if the file is not such a history. A history written before the
-    registry existed names none."""
+    None if the file is not such a history. An invocation recorded before the
+    registry existed is read through its seed arguments."""
     try:
         with open(path) as handle:
             runs = json.load(handle).get("runs")
@@ -419,7 +449,12 @@ def _history_seeds(path):
         return None
     seeds = []
     for run in runs:
-        entry = (run or {}).get("seed_registry") or {}
+        if not isinstance(run, dict):
+            continue
+        entry = run.get("seed_registry")
+        if not isinstance(entry, dict):
+            seeds.extend(_argument_seeds(run.get("seeds")))
+            continue
         for key in ("scene_seeds", "development_seeds"):
             for first, last in entry.get(key) or []:
                 seeds.extend(range(first, last + 1))
@@ -449,9 +484,30 @@ def scan(directories):
     return found, files
 
 
+def _worktrees():
+    """The working trees of this repository, this one first. Results are
+    ignored by git and stay in the working tree a study ran in, so a claim made
+    in one has to look into the others as well."""
+    trees = [REPO]
+    try:
+        done = subprocess.run(["git", "-C", REPO, "worktree", "list", "--porcelain"], capture_output=True, text=True)
+        if done.returncode == 0:
+            trees += [line[len("worktree "):] for line in done.stdout.splitlines() if line.startswith("worktree ")]
+    except OSError:
+        pass
+    unique, seen = [], set()
+    for tree in trees:
+        real = os.path.realpath(tree)
+        if real not in seen:
+            seen.add(real)
+            unique.append(tree)
+    return unique
+
+
 def default_scan_roots():
-    results = os.path.join(REPO, "results")
-    return [results] if os.path.isdir(results) else []
+    """results/ of every working tree of the repository."""
+    roots = [os.path.join(tree, "results") for tree in _worktrees()]
+    return [root for root in roots if os.path.isdir(root)]
 
 
 # --- the ledger's commands ---------------------------------------------------
@@ -494,12 +550,16 @@ def command_claim(args, registry):
     missing = ["--" + key.replace("_", "-") for key, value in design.items() if not value]
     if missing:
         raise SystemExit("claim: say before the run (\"n/a: <reason>\" is an answer): %s" % ", ".join(missing))
-    prediction = os.path.join(REPO, design["prediction"])
-    if not os.path.isfile(prediction):
+    # Stored as the path git knows it by, so that the run can ask whether it is
+    # committed: relative to the repository, without "..".
+    prediction = os.path.realpath(os.path.join(REPO, design["prediction"]))
+    relative = os.path.relpath(prediction, os.path.realpath(REPO))
+    if not os.path.isfile(prediction) or relative.startswith(os.pardir):
         raise SystemExit("claim: --prediction %s is not a file of this repository; the prediction is written "
                          "before the block is claimed" % design["prediction"])
+    design["prediction"] = relative.replace(os.sep, "/")
 
-    roots = args.results if args.results else default_scan_roots()
+    roots = default_scan_roots() + [root for root in args.results if root not in default_scan_roots()]
     found, files = scan(roots)
     first = args.first if args.first is not None else _next_free(registry, found)
     span = [first, first + args.count - 1]
@@ -589,6 +649,14 @@ def command_scan(args, registry):
                          ", ".join(show(s) for s in loose))
 
 
+def _count(text):
+    """argparse type: a number of seeds, at least one."""
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("a block has at least one seed")
+    return value
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--registry", default=REGISTRY, help="the ledger file (default: %(default)s)")
@@ -597,7 +665,7 @@ def main(argv=None):
 
     p = sub.add_parser("check", help="may a run use these seeds? Exit status 1 if not")
     p.add_argument("--first", type=int, required=True)
-    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--count", type=_count, required=True)
     p.add_argument("--experiment", default=None, help="as the confirmatory run of this experiment")
 
     p = sub.add_parser("claim", help="reserve a fresh block for a confirmatory experiment",
@@ -606,12 +674,13 @@ def main(argv=None):
                                                "before the run.")
     p.add_argument("--experiment", required=True, metavar="NAME")
     p.add_argument("--first", type=int, default=None, help="first seed (default: the next free thousand)")
-    p.add_argument("--count", type=int, required=True, help="number of seeds (at least %d)" % MIN_CONFIRMATORY_SEEDS)
+    p.add_argument("--count", type=_count, required=True, help="number of seeds (at least %d)" % MIN_CONFIRMATORY_SEEDS)
     p.add_argument("--purpose", required=True, help="what the experiment tests, in one line")
     for key, text in DESIGN:
         p.add_argument("--" + key.replace("_", "-"), default=None, help=text)
     p.add_argument("--results", action="append", default=[], metavar="DIR",
-                   help="also refuse seeds found in outputs under DIR (repeatable; default: results/)")
+                   help="also refuse seeds found in outputs under DIR (repeatable). results/ of every "
+                        "working tree of the repository is always read")
 
     p = sub.add_parser("close", help="the experiment has run: mark its block spent")
     p.add_argument("--experiment", required=True, metavar="NAME")
@@ -619,13 +688,13 @@ def main(argv=None):
 
     p = sub.add_parser("spend", help="record seeds an exploratory run has used")
     p.add_argument("--first", type=int, required=True)
-    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--count", type=_count, required=True)
     p.add_argument("--used-by", required=True, help="what ran on them")
     p.add_argument("--doc", default=None, help="the write-up, if there is one")
 
     p = sub.add_parser("scan", help="the seeds that local outputs name, against the ledger. Exit status 1 if some "
                                     "are in no block")
-    p.add_argument("directories", nargs="*", help="default: results/")
+    p.add_argument("directories", nargs="*", help="default: results/ of every working tree of the repository")
 
     args = ap.parse_args(argv)
     try:
