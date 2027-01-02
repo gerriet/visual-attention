@@ -4,6 +4,7 @@
 
 #include "attention/system/live_demonstrator.h"
 #include "attention/system/processor.h"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -80,7 +81,8 @@ TEST_CASE("LiveDemonstrator annotates native frames from a downscaled analysis",
 
   const fs::path dir = fs::path(ATTENTION_SOURCE_DIR) / "data" / "test_images" / "motion_seq";
   const cv::Size native(640, 480);
-  int annotated_frames = 0;
+  int focused_frames = 0;
+  int frame_index = 0;
   for (const char* name : {"f00.png", "f01.png", "f02.png"})
   {
     cv::Mat frame = cv::imread((dir / name).string(), cv::IMREAD_COLOR);
@@ -89,22 +91,42 @@ TEST_CASE("LiveDemonstrator annotates native frames from a downscaled analysis",
 
     cv::Mat annotated = demo.process(frame);
     REQUIRE(annotated.size() == native); // overlay lives at native resolution
-    if (!demo.annotations().empty())
-    {
-      ++annotated_frames;
-    }
-    // Gated: only the focus is analysed, by each processor once
+    INFO("frame " << frame_index);
+
+    // Gated: the focus is analysed by each configured processor exactly once,
+    // in the configured order, and nothing is analysed without a focus. Both
+    // processors answer on any region, so the count is exact, not a bound.
     const auto* focus = demo.system().current_focus();
-    for (const auto& annotation : demo.annotations())
+    if (focus == nullptr)
     {
-      REQUIRE(focus != nullptr);
-      CHECK(annotation.object_label == focus->label);
+      CHECK(demo.annotations().empty());
     }
-    CHECK(demo.annotations().size() <= cfg.processors.size());
+    else
+    {
+      ++focused_frames;
+      REQUIRE(demo.annotations().size() == cfg.processors.size());
+      const auto& files = demo.system().active_files();
+      const auto file = std::find_if(files.begin(), files.end(),
+                                     [&](const system::ObjectFile& f) { return f.label == focus->label; });
+      REQUIRE(file != files.end());
+      for (size_t i = 0; i < cfg.processors.size(); ++i)
+      {
+        const auto& annotation = demo.annotations()[i];
+        CHECK(annotation.processor == cfg.processors[i]);
+        CHECK(annotation.object_label == focus->label);
+        CHECK(annotation.frame == frame_index);
+        CHECK_FALSE(annotation.label.empty());
+        // The region comes from the native frame: it has more pixels than the
+        // whole object box has at processing resolution (640 / 240 per side).
+        CHECK(annotation.pixels > 4LL * file->bbox.area());
+      }
+    }
+    ++frame_index;
   }
 
-  // The bright moving square becomes an object file with annotations.
-  CHECK(annotated_frames > 0);
+  // Every frame of the sequence has something salient, so every frame has a
+  // focus; the exact-count check above therefore ran three times.
+  CHECK(focused_frames == 3);
   CHECK_FALSE(demo.system().active_files().empty());
   CHECK(demo.frame_index() == 3);
 
